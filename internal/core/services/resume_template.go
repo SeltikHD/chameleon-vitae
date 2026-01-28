@@ -490,7 +490,12 @@ func (t *JakeResumeTemplate) renderExperience(experiences []domain.TailoredExper
 
 	var sb strings.Builder
 	sb.WriteString(`<section class="resume-section">`)
-	sb.WriteString(fmt.Sprintf(`<h2 class="section-title">%s</h2>`, html.EscapeString(i18n.T(KeyExperience))))
+	fmt.Fprintf(&sb, `<h2 class="section-title">%s</h2>`, html.EscapeString(i18n.T(KeyExperience)))
+
+	// Reorder experiences by start date descending
+	slices.SortFunc(experiences, func(a, b domain.TailoredExperience) int {
+		return strings.Compare(b.StartDate, a.StartDate)
+	})
 
 	for _, exp := range experiences {
 		sb.WriteString(`<div class="resume-entry">`)
@@ -535,7 +540,7 @@ func (t *JakeResumeTemplate) renderProjects(projects []domain.Project, i18n *I18
 
 	var sb strings.Builder
 	sb.WriteString(`<section class="resume-section">`)
-	sb.WriteString(fmt.Sprintf(`<h2 class="section-title">%s</h2>`, html.EscapeString(i18n.T(KeyProjects))))
+	fmt.Fprintf(&sb, `<h2 class="section-title">%s</h2>`, html.EscapeString(i18n.T(KeyProjects)))
 
 	for _, proj := range projects {
 		sb.WriteString(`<div class="resume-entry">`)
@@ -613,7 +618,7 @@ func (t *JakeResumeTemplate) renderSkills(selectedSkills []string, userSkills []
 
 	var sb strings.Builder
 	sb.WriteString(`<section class="resume-section">`)
-	sb.WriteString(fmt.Sprintf(`<h2 class="section-title">%s</h2>`, html.EscapeString(i18n.T(KeyTechnicalSkills))))
+	fmt.Fprintf(&sb, `<h2 class="section-title">%s</h2>`, html.EscapeString(i18n.T(KeyTechnicalSkills)))
 	sb.WriteString(`<ul class="skills-list">`)
 
 	for _, category := range categoryOrder {

@@ -78,6 +78,7 @@ type CreateResumeRequest struct {
 	CompanyName    *string
 	JobURL         *string
 	TargetLanguage string
+	TargetPages    int
 }
 
 // CreateResume creates a new resume draft.
@@ -96,6 +97,15 @@ func (s *ResumeService) CreateResume(ctx context.Context, req CreateResumeReques
 
 	if req.TargetLanguage != "" {
 		resume.TargetLanguage = req.TargetLanguage
+	}
+
+	// Set target pages (default to 1 if not specified or invalid).
+	targetPages := req.TargetPages
+	if targetPages < 1 || targetPages > 10 {
+		targetPages = 1
+	}
+	if err := resume.SetTargetPages(targetPages); err != nil {
+		return nil, err
 	}
 
 	if req.JobTitle != nil || req.CompanyName != nil || req.JobURL != nil {
@@ -190,6 +200,7 @@ type TailorResumeRequest struct {
 }
 
 // TailorResume generates AI-tailored content for a resume.
+// This uses the split selection logic: Experiences first, then Projects as fillers.
 func (s *ResumeService) TailorResume(ctx context.Context, req TailorResumeRequest) (*domain.Resume, error) {
 	// Get the resume.
 	resume, err := s.resumeRepo.GetByID(ctx, req.ResumeID)
@@ -203,7 +214,7 @@ func (s *ResumeService) TailorResume(ctx context.Context, req TailorResumeReques
 		return nil, fmt.Errorf("failed to get user: %w", err)
 	}
 
-	// Get all user's bullets.
+	// Get all user's bullets (for work experiences only).
 	allBullets, err := s.bulletRepo.ListByUserID(ctx, resume.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get bullets: %w", err)
@@ -213,13 +224,36 @@ func (s *ResumeService) TailorResume(ctx context.Context, req TailorResumeReques
 		return nil, domain.ErrNoBulletsAvailable
 	}
 
+	// Get all user's experiences.
+	allExperiences, _, err := s.experienceRepo.ListByUserIDWithBullets(ctx, resume.UserID, ports.ListOptions{Limit: 100})
+	if err != nil {
+		return nil, fmt.Errorf("failed to get experiences: %w", err)
+	}
+
+	// Build experience metadata map.
+	expMetadata := make(map[string]ports.ExperienceMeta, len(allExperiences))
+	for _, exp := range allExperiences {
+		expMetadata[exp.ID] = ports.ExperienceMeta{
+			Title:        exp.Title,
+			Organization: exp.Organization,
+			StartDate:    exp.StartDate.String(),
+			IsCurrent:    exp.IsCurrent,
+		}
+	}
+
+	// Get all user's projects with bullets.
+	allProjects, err := s.projectRepo.ListByUserIDWithBullets(ctx, resume.UserID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get projects: %w", err)
+	}
+
 	// Get user's skills.
 	skills, err := s.skillRepo.ListByUserID(ctx, resume.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get skills: %w", err)
 	}
 
-	// Analyze job description.
+	// ========== STEP 1: Analyze Job Description ==========
 	jobAnalysis, err := s.aiProvider.AnalyzeJob(ctx, ports.AnalyzeJobRequest{
 		JobDescription: resume.JobDescription,
 		TargetLanguage: resume.TargetLanguage,
@@ -233,32 +267,80 @@ func (s *ResumeService) TailorResume(ctx context.Context, req TailorResumeReques
 		resume.SetJobDetails(jobAnalysis.Title, jobAnalysis.Company, "")
 	}
 
-	// Select the most relevant bullets.
-	maxBullets := req.MaxBullets
-	if maxBullets == 0 {
-		maxBullets = 15 // Default.
-	}
+	// Determine min experiences based on target pages.
+	minExperiences := resume.TargetPages*2 - 1
 
-	bulletSelection, err := s.aiProvider.SelectBullets(ctx, ports.SelectBulletsRequest{
-		JobAnalysis:      jobAnalysis,
-		AvailableBullets: allBullets,
-		MaxBullets:       maxBullets,
-		TargetLanguage:   resume.TargetLanguage,
+	// Determine max experiences based on target pages.
+	maxExperiences := minExperiences + int(resume.TargetPages/2)
+
+	// ========== STEP 2: Select Experience Bullets (Priority #1) ==========
+	expSelection, err := s.aiProvider.SelectExperienceBullets(ctx, ports.SelectExperienceBulletsRequest{
+		JobAnalysis:        jobAnalysis,
+		AvailableBullets:   allBullets,
+		ExperienceMetadata: expMetadata,
+		MinExperiences:     minExperiences,
+		MaxExperiences:     maxExperiences,
+		TargetLanguage:     resume.TargetLanguage,
+		TargetPages:        resume.TargetPages,
 	})
+
 	if err != nil {
-		return nil, fmt.Errorf("failed to select bullets: %w", err)
+		return nil, fmt.Errorf("failed to select experience bullets: %w", err)
 	}
 
-	resume.SelectedBullets = bulletSelection.SelectedBulletIDs
+	resume.SelectedBullets = expSelection.SelectedBulletIDs
 
-	// Get the selected bullets.
-	selectedBullets, err := s.bulletRepo.ListByIDs(ctx, bulletSelection.SelectedBulletIDs)
+	// ========== STEP 3: Select Project Bullets (Priority #2 - Fillers) ==========
+	// Only select projects if we have space (estimate based on experience bullets).
+	estimatedExpBullets := len(expSelection.SelectedBulletIDs)
+	uniqueExps := make(map[string]struct{})
+	for _, bid := range expSelection.SelectedBulletIDs {
+		for _, b := range allBullets {
+			if b.ID == bid {
+				uniqueExps[b.ExperienceID] = struct{}{}
+				break
+			}
+		}
+	}
+
+	spaceAvailable := float64(estimatedExpBullets)/float64(len(uniqueExps)*3) < 0.7
+
+	targetNumber := 2
+	if resume.TargetPages >= 2 {
+		targetNumber = 3
+	}
+
+	var projSelection *ports.ProjectBulletSelection
+	if spaceAvailable && len(allProjects) > 0 {
+		projSelection, err = s.aiProvider.SelectProjectBullets(ctx, ports.SelectProjectBulletsRequest{
+			JobAnalysis:       jobAnalysis,
+			AvailableProjects: allProjects,
+			TargetNumber:      targetNumber,
+			TargetLanguage:    resume.TargetLanguage,
+			TargetPages:       resume.TargetPages,
+			SpaceAvailable:    spaceAvailable,
+		})
+		if err != nil {
+			// Log but continue without projects.
+			projSelection = &ports.ProjectBulletSelection{
+				SelectedProjectIDs:       []string{},
+				SelectedBulletsByProject: make(map[string][]string),
+			}
+		}
+	} else {
+		projSelection = &ports.ProjectBulletSelection{
+			SelectedProjectIDs:       []string{},
+			SelectedBulletsByProject: make(map[string][]string),
+		}
+	}
+
+	// ========== STEP 4: Tailor Experience Bullets ==========
+	selectedBullets, err := s.bulletRepo.ListByIDs(ctx, expSelection.SelectedBulletIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get selected bullets: %w", err)
 	}
 
-	// Tailor each bullet.
-	tailoredBulletResults := make([]ports.TailoredBulletResult, 0, len(selectedBullets))
+	tailoredBulletResults := make(map[string]ports.TailoredBulletResult)
 	for _, bullet := range selectedBullets {
 		tailored, err := s.aiProvider.TailorBullet(ctx, ports.TailorBulletRequest{
 			Bullet:         bullet,
@@ -267,13 +349,44 @@ func (s *ResumeService) TailorResume(ctx context.Context, req TailorResumeReques
 			Style:          "professional",
 		})
 		if err != nil {
-			// Log error but continue with other bullets.
 			continue
 		}
-		tailoredBulletResults = append(tailoredBulletResults, *tailored)
+		tailoredBulletResults[bullet.ID] = *tailored
 	}
 
-	// Generate professional summary.
+	// ========== STEP 5: Tailor Project Bullets ==========
+	tailoredProjBulletResults := make(map[string]ports.TailoredBulletResult)
+	projectMap := make(map[string]domain.Project)
+	for _, proj := range allProjects {
+		projectMap[proj.ID] = proj
+	}
+
+	for projID, bulletIDs := range projSelection.SelectedBulletsByProject {
+		proj, ok := projectMap[projID]
+		if !ok {
+			continue
+		}
+		for _, bulletID := range bulletIDs {
+			// Find the bullet in the project.
+			for _, bullet := range proj.Bullets {
+				if bullet.ID == bulletID {
+					tailored, err := s.aiProvider.TailorProjectBullet(ctx, ports.TailorProjectBulletRequest{
+						Bullet:         bullet,
+						Project:        &proj,
+						JobAnalysis:    jobAnalysis,
+						TargetLanguage: resume.TargetLanguage,
+					})
+					if err != nil {
+						continue
+					}
+					tailoredProjBulletResults[bullet.ID] = *tailored
+					break
+				}
+			}
+		}
+	}
+
+	// ========== STEP 6: Generate Professional Summary ==========
 	summaryResult, err := s.aiProvider.GenerateSummary(ctx, ports.GenerateSummaryRequest{
 		User:            user,
 		JobAnalysis:     jobAnalysis,
@@ -284,28 +397,21 @@ func (s *ResumeService) TailorResume(ctx context.Context, req TailorResumeReques
 		return nil, fmt.Errorf("failed to generate summary: %w", err)
 	}
 
-	// Group tailored bullets by experience.
+	// ========== STEP 7: Build Tailored Experiences ==========
 	bulletsByExp := make(map[string][]domain.TailoredBullet)
-	for i, bullet := range selectedBullets {
-		if i >= len(tailoredBulletResults) {
-			break
+	for _, bullet := range selectedBullets {
+		if result, ok := tailoredBulletResults[bullet.ID]; ok {
+			tb := domain.TailoredBullet{
+				BulletID:        bullet.ID,
+				OriginalContent: bullet.Content,
+				TailoredContent: result.TailoredContent,
+			}
+			bulletsByExp[bullet.ExperienceID] = append(bulletsByExp[bullet.ExperienceID], tb)
 		}
-		tb := domain.TailoredBullet{
-			BulletID:        bullet.ID,
-			OriginalContent: bullet.Content,
-			TailoredContent: tailoredBulletResults[i].TailoredContent,
-		}
-		bulletsByExp[bullet.ExperienceID] = append(bulletsByExp[bullet.ExperienceID], tb)
 	}
 
-	// Get experiences for the selected bullets.
-	expIDs := make([]string, 0, len(bulletsByExp))
-	for expID := range bulletsByExp {
-		expIDs = append(expIDs, expID)
-	}
-
-	tailoredExperiences := make([]domain.TailoredExperience, 0, len(expIDs))
-	for _, expID := range expIDs {
+	tailoredExperiences := make([]domain.TailoredExperience, 0, len(expSelection.SelectedExperienceIDs))
+	for _, expID := range expSelection.SelectedExperienceIDs {
 		exp, err := s.experienceRepo.GetByID(ctx, expID)
 		if err != nil {
 			continue
@@ -326,32 +432,84 @@ func (s *ResumeService) TailorResume(ctx context.Context, req TailorResumeReques
 		tailoredExperiences = append(tailoredExperiences, te)
 	}
 
+	// ========== STEP 8: Build Tailored Projects ==========
+	tailoredProjects := make([]domain.TailoredProject, 0, len(projSelection.SelectedProjectIDs))
+	for _, projID := range projSelection.SelectedProjectIDs {
+		proj, ok := projectMap[projID]
+		if !ok {
+			continue
+		}
+
+		selectedBulletIDs := projSelection.SelectedBulletsByProject[projID]
+		projBullets := make([]domain.TailoredBullet, 0, len(selectedBulletIDs))
+
+		for _, bulletID := range selectedBulletIDs {
+			if result, ok := tailoredProjBulletResults[bulletID]; ok {
+				// Find original content.
+				var originalContent string
+				for _, b := range proj.Bullets {
+					if b.ID == bulletID {
+						originalContent = b.Content
+						break
+					}
+				}
+				projBullets = append(projBullets, domain.TailoredBullet{
+					BulletID:        bulletID,
+					OriginalContent: originalContent,
+					TailoredContent: result.TailoredContent,
+				})
+			}
+		}
+
+		var startDate, endDate *string
+		if proj.StartDate != nil {
+			s := proj.StartDate.String()
+			startDate = &s
+		}
+		if proj.EndDate != nil {
+			e := proj.EndDate.String()
+			endDate = &e
+		}
+
+		tailoredProjects = append(tailoredProjects, domain.TailoredProject{
+			ProjectID:   proj.ID,
+			Name:        proj.Name,
+			Description: proj.Description,
+			TechStack:   proj.TechStack,
+			URL:         proj.URL,
+			StartDate:   startDate,
+			EndDate:     endDate,
+			Bullets:     projBullets,
+		})
+	}
+
 	// Build skill list.
 	skillNames := make([]string, 0, len(skills))
 	for _, skill := range skills {
 		skillNames = append(skillNames, skill.Name)
 	}
 
-	// Calculate match score.
+	// ========== STEP 9: Calculate Match Score ==========
 	matchScore, err := s.aiProvider.ScoreMatch(ctx, ports.ScoreMatchRequest{
 		JobAnalysis: jobAnalysis,
 		Resume: &domain.ResumeContent{
 			Summary:     summaryResult.Summary,
 			Experiences: tailoredExperiences,
+			Projects:    tailoredProjects,
 			Skills:      skillNames,
 		},
 		UserSkills: skills,
 	})
 	if err != nil {
-		// Use default score if scoring fails.
 		defaultScore, _ := domain.NewMatchScore(0)
 		matchScore = &defaultScore
 	}
 
-	// Build the generated content.
+	// ========== STEP 10: Build Generated Content ==========
 	generatedContent := &domain.ResumeContent{
 		Summary:     summaryResult.Summary,
 		Experiences: tailoredExperiences,
+		Projects:    tailoredProjects,
 		Skills:      skillNames,
 		Analysis: &domain.ResumeAnalysis{
 			MatchedKeywords: jobAnalysis.RequiredSkills,
@@ -489,6 +647,7 @@ type DownloadPDFResult struct {
 }
 
 // DownloadPDF generates (if needed) and returns the PDF bytes for a resume.
+// Implements "Ruthless Page Enforcement" - aggressively removes content to fit target pages.
 func (s *ResumeService) DownloadPDF(ctx context.Context, req DownloadPDFRequest) (*DownloadPDFResult, error) {
 	resume, err := s.resumeRepo.GetByID(ctx, req.ResumeID)
 	if err != nil {
@@ -515,74 +674,192 @@ func (s *ResumeService) DownloadPDF(ctx context.Context, req DownloadPDFRequest)
 			defer reader.Close()
 			content, readErr := readAll(reader)
 			if readErr == nil && len(content) > 0 {
-				return &DownloadPDFResult{
-					Content:     content,
-					Filename:    s.generatePDFFilename(user, resume),
-					ContentType: "application/pdf",
-				}, nil
+				// Verify cached PDF meets page requirements.
+				pageInfo, pageErr := AnalyzePDFPages(content, resume.TargetPages)
+				if pageErr == nil && !pageInfo.ExceedsTarget {
+					return &DownloadPDFResult{
+						Content:     content,
+						Filename:    s.generatePDFFilename(user, resume),
+						ContentType: "application/pdf",
+					}, nil
+				}
+				// If cached PDF exceeds target pages, regenerate.
 			}
 		}
 	}
 
-	// PDF doesn't exist or force regenerate requested, generate it.
+	// Get all required data for PDF generation.
 	languages, err := s.languageRepo.ListByUserID(ctx, resume.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get languages: %w", err)
 	}
 
-	// Get education entries.
 	education, err := s.educationRepo.ListByUserID(ctx, resume.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get education: %w", err)
 	}
 
-	// Get projects with bullets.
-	projects, err := s.projectRepo.ListByUserIDWithBullets(ctx, resume.UserID)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get projects: %w", err)
-	}
-
-	// Get user skills for categorization.
 	skills, err := s.skillRepo.ListByUserID(ctx, resume.UserID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get skills: %w", err)
 	}
-
-	// Build HTML using Jake's Resume template.
-	template := NewJakeResumeTemplate()
-	htmlContent := template.Render(ResumeTemplateData{
-		User:        user,
-		Resume:      resume,
-		Education:   education,
-		Projects:    projects,
-		Languages:   languages,
-		Skills:      skills,
-		FontSize:    11,
-		ShowSummary: true,
-		Locale:      ParseLocale(resume.TargetLanguage),
-	})
 
 	templateName := req.TemplateName
 	if templateName == "" {
 		templateName = "jake"
 	}
 
-	pdfResult, err := s.pdfEngine.GeneratePDF(ctx, ports.GeneratePDFRequest{
-		HTML:         htmlContent,
-		TemplateName: templateName,
-		Options:      ports.DefaultPDFOptions(),
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to generate PDF: %w", err)
-	}
-	defer pdfResult.Content.Close()
+	// ========== RUTHLESS PAGE ENFORCEMENT LOOP ==========
+	// Strategy:
+	// Phase 0: Try font size reductions (11 -> 10 -> 9)
+	// Phase 1: Remove project bullets (AI selects which to keep)
+	// Phase 2: Remove entire projects section
+	// Phase 3: Trim experience bullets (last resort)
 
-	// Read PDF content.
-	pdfBytes, err := readAll(pdfResult.Content)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read PDF content: %w", err)
+	fontSizes := []int{11, 10, 9}
+	currentContent := resume.GeneratedContent
+	includeProjects := true // Start with projects included
+
+	var pdfBytes []byte
+	var currentPages int
+
+	// Build a helper to generate PDF with current settings.
+	generatePDF := func(fontSize int, content *domain.ResumeContent, withProjects bool) ([]byte, int, error) {
+		template := NewJakeResumeTemplate()
+
+		tempResume := *resume
+		tempResume.GeneratedContent = content
+
+		// Build projects list based on whether to include them.
+		var projectsForRender []domain.Project
+		if withProjects && content.Projects != nil && len(content.Projects) > 0 {
+			// Get full project data for rendering (need tech stack, URLs, etc.)
+			allProjects, _ := s.projectRepo.ListByUserIDWithBullets(ctx, resume.UserID)
+			projectMap := make(map[string]domain.Project)
+			for _, p := range allProjects {
+				projectMap[p.ID] = p
+			}
+			// Filter to only selected projects.
+			for _, tp := range content.Projects {
+				if fullProj, ok := projectMap[tp.ProjectID]; ok {
+					projectsForRender = append(projectsForRender, fullProj)
+				}
+			}
+		}
+
+		htmlContent := template.Render(ResumeTemplateData{
+			User:        user,
+			Resume:      &tempResume,
+			Education:   education,
+			Projects:    projectsForRender,
+			Languages:   languages,
+			Skills:      skills,
+			FontSize:    fontSize,
+			ShowSummary: true,
+			Locale:      ParseLocale(resume.TargetLanguage),
+		})
+
+		pdfResult, err := s.pdfEngine.GeneratePDF(ctx, ports.GeneratePDFRequest{
+			HTML:         htmlContent,
+			TemplateName: templateName,
+			Options:      ports.DefaultPDFOptions(),
+		})
+		if err != nil {
+			return nil, 0, err
+		}
+		defer pdfResult.Content.Close()
+
+		bytes, err := readAll(pdfResult.Content)
+		if err != nil {
+			return nil, 0, err
+		}
+
+		pageInfo, err := AnalyzePDFPages(bytes, resume.TargetPages)
+		if err != nil {
+			return bytes, 1, nil // Assume 1 page if can't count.
+		}
+
+		return bytes, pageInfo.PageCount, nil
 	}
 
+	// Phase 0: Try font size reductions.
+	for _, fontSize := range fontSizes {
+		pdfBytes, currentPages, err = generatePDF(fontSize, currentContent, includeProjects)
+		if err != nil {
+			return nil, fmt.Errorf("failed to generate PDF: %w", err)
+		}
+
+		if currentPages <= resume.TargetPages {
+			break // Success!
+		}
+	}
+
+	// If still over target, start the ruthless condensation phases.
+	if currentPages > resume.TargetPages && currentContent != nil {
+		// Phase 1: Remove project bullets.
+		if len(currentContent.Projects) > 0 {
+			reductionPct := max(((currentPages-resume.TargetPages)*100)/currentPages, 15)
+
+			condensed, condenseErr := s.aiProvider.CondenseContent(ctx, ports.CondenseContentRequest{
+				Content:             currentContent,
+				TargetPages:         resume.TargetPages,
+				CurrentPages:        currentPages,
+				TargetLanguage:      resume.TargetLanguage,
+				ReductionPercentage: reductionPct,
+				Phase:               1, // Remove project bullets first.
+			})
+			if condenseErr == nil {
+				// Apply the condensation - keep only specified bullets.
+				currentContent = s.applyCondensation(currentContent, condensed)
+
+				// Try generating again with smallest font.
+				pdfBytes, currentPages, err = generatePDF(9, currentContent, includeProjects)
+				if err == nil && currentPages <= resume.TargetPages {
+					goto done
+				}
+			}
+		}
+
+		// Phase 2: Remove entire projects section.
+		if currentPages > resume.TargetPages {
+			// Simply set projects to empty.
+			currentContent = &domain.ResumeContent{
+				Summary:     currentContent.Summary,
+				Experiences: currentContent.Experiences,
+				Projects:    nil, // Remove all projects.
+				Skills:      currentContent.Skills,
+				Analysis:    currentContent.Analysis,
+			}
+			includeProjects = false
+
+			pdfBytes, currentPages, err = generatePDF(9, currentContent, includeProjects)
+			if err == nil && currentPages <= resume.TargetPages {
+				goto done
+			}
+		}
+
+		// Phase 3: Trim experience bullets (last resort).
+		if currentPages > resume.TargetPages {
+			reductionPct := max(((currentPages-resume.TargetPages)*100)/currentPages, 20)
+
+			condensed, condenseErr := s.aiProvider.CondenseContent(ctx, ports.CondenseContentRequest{
+				Content:             currentContent,
+				TargetPages:         resume.TargetPages,
+				CurrentPages:        currentPages,
+				TargetLanguage:      resume.TargetLanguage,
+				ReductionPercentage: reductionPct,
+				Phase:               3, // Trim experience bullets.
+			})
+			if condenseErr == nil {
+				currentContent = s.applyCondensation(currentContent, condensed)
+
+				pdfBytes, currentPages, err = generatePDF(9, currentContent, includeProjects)
+				// At this point, we've done all we can.
+			}
+		}
+	}
+
+done:
 	// Upload for caching (best effort, don't fail if upload fails).
 	go func() {
 		uploadCtx := context.Background()
@@ -592,7 +869,6 @@ func (s *ResumeService) DownloadPDF(ctx context.Context, req DownloadPDFRequest)
 			ContentType: "application/pdf",
 		})
 		if uploadErr != nil {
-			// Log but don't fail.
 			fmt.Printf("Warning: failed to cache PDF: %v\n", uploadErr)
 		}
 	}()
@@ -602,6 +878,64 @@ func (s *ResumeService) DownloadPDF(ctx context.Context, req DownloadPDFRequest)
 		Filename:    s.generatePDFFilename(user, resume),
 		ContentType: "application/pdf",
 	}, nil
+}
+
+// applyCondensation applies the CondenseContentResult to filter bullets.
+func (s *ResumeService) applyCondensation(content *domain.ResumeContent, condensed *ports.CondenseContentResult) *domain.ResumeContent {
+	if condensed == nil {
+		return content
+	}
+
+	// Build lookup sets for IDs to keep.
+	keepBullets := make(map[string]bool)
+	for _, id := range condensed.KeepBulletIDs {
+		keepBullets[id] = true
+	}
+	keepProjBullets := make(map[string]bool)
+	for _, id := range condensed.KeepProjectBulletIDs {
+		keepProjBullets[id] = true
+	}
+
+	// Filter experience bullets.
+	newExperiences := make([]domain.TailoredExperience, 0, len(content.Experiences))
+	for _, exp := range content.Experiences {
+		newBullets := make([]domain.TailoredBullet, 0)
+		for _, bullet := range exp.Bullets {
+			if keepBullets[bullet.BulletID] || len(condensed.KeepBulletIDs) == 0 {
+				newBullets = append(newBullets, bullet)
+			}
+		}
+		// Keep experience only if it has at least 1 bullet.
+		if len(newBullets) > 0 {
+			exp.Bullets = newBullets
+			newExperiences = append(newExperiences, exp)
+		}
+	}
+
+	// Filter project bullets (or remove entirely).
+	var newProjects []domain.TailoredProject
+	if !condensed.RemoveProjects && content.Projects != nil {
+		for _, proj := range content.Projects {
+			newBullets := make([]domain.TailoredBullet, 0)
+			for _, bullet := range proj.Bullets {
+				if keepProjBullets[bullet.BulletID] || len(condensed.KeepProjectBulletIDs) == 0 {
+					newBullets = append(newBullets, bullet)
+				}
+			}
+			if len(newBullets) > 0 {
+				proj.Bullets = newBullets
+				newProjects = append(newProjects, proj)
+			}
+		}
+	}
+
+	return &domain.ResumeContent{
+		Summary:     content.Summary,
+		Experiences: newExperiences,
+		Projects:    newProjects,
+		Skills:      content.Skills,
+		Analysis:    content.Analysis,
+	}
 }
 
 // generatePDFFilename generates a descriptive filename for the PDF.
