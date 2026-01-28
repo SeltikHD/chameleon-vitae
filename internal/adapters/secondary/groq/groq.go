@@ -9,7 +9,7 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"regexp" // <--- ADDED: Required for the new cleanJSON function
+	"regexp"
 	"strings"
 	"time"
 
@@ -138,41 +138,66 @@ IMPORTANT: Respond ONLY with valid JSON. Do not include markdown formatting or a
 	}, nil
 }
 
-// SelectBullets selects the most relevant bullets for a job description.
-func (c *Client) SelectBullets(ctx context.Context, req ports.SelectBulletsRequest) (*ports.BulletSelection, error) {
+// SelectExperienceBullets selects bullets from Work/Freelance experiences.
+// Rules: Max 3 experiences, Match Rate > 50%, each experience must have 1-3 bullets.
+func (c *Client) SelectExperienceBullets(ctx context.Context, req ports.SelectExperienceBulletsRequest) (*ports.ExperienceBulletSelection, error) {
+	// Build bullet list with experience context.
 	var bulletsText strings.Builder
 	for i, bullet := range req.AvailableBullets {
-		fmt.Fprintf(&bulletsText, "%d. [ID: %s] %s\n", i+1, bullet.ID, bullet.Content)
+		meta, hasMeta := req.ExperienceMetadata[bullet.ExperienceID]
+		expLabel := bullet.ExperienceID
+		if hasMeta {
+			expLabel = fmt.Sprintf("%s at %s", meta.Title, meta.Organization)
+		}
+		fmt.Fprintf(&bulletsText, "%d. [BULLET_ID: %s] [EXP_ID: %s] [EXP: %s] %s\n",
+			i+1, bullet.ID, bullet.ExperienceID, expLabel, bullet.Content)
 	}
 
-	// Updated Prompt to discourage "Chain of Thought" output
-	prompt := fmt.Sprintf(`You are an expert resume consultant. Select the most relevant experience bullets for this job.
+	// Determine max experiences.
+	maxExp := req.MaxExperiences
+	if maxExp <= 0 {
+		maxExp = 1
+	}
 
-JOB REQUIREMENTS:
-- Title: %s
-- Company: %s
-- Required Skills: %s
-- Preferred Skills: %s
-- Keywords: %s
-- Summary: %s
+	// Determine min experiences.
+	minExp := req.MinExperiences
+	if minExp <= 0 {
+		minExp = 1
+	}
 
-AVAILABLE BULLETS:
+	// Calculate bullet limits based on target pages.
+	maxBullets := 8
+	if req.TargetPages >= 2 {
+		maxBullets = 15
+	}
+
+	prompt := fmt.Sprintf(`You are an expert resume consultant. Select the most relevant WORK EXPERIENCE bullets.
+
+=== JOB REQUIREMENTS ===
+Title: %s
+Company: %s
+Required Skills: %s
+Preferred Skills: %s
+Keywords: %s
+Summary: %s
+
+=== STRICT SELECTION RULES ===
+
+1. Select between %d to %d work experiences. If the total available experiences are fewer than the minimum, select ALL available experiences.
+2. Every selected experience MUST have at least 1 bullet, ideally 2-3.
+3. THRESHOLD: Only include bullets with relevance > 50%% to the job. If an experience has no bullets above 50%%, select the most relevant bullet.
+4. Maximum %d bullets total for a %d-page resume.
+5. Prioritize: Direct skill matches > Quantifiable achievements > Most recent > Relevant industry > Leadership.
+
+=== AVAILABLE EXPERIENCE BULLETS ===
 %s
 
-Select up to %d bullets that best match this job. Prioritize:
-1. Direct skill matches
-2. Quantifiable achievements
-3. Relevant industry experience
-4. Leadership/impact indicators
+=== OUTPUT FORMAT ===
+Return ONLY a JSON object. No markdown, no explanation outside JSON.
 
-IMPORTANT RULES:
-1. Return ONLY the final JSON object.
-2. Do not output draft JSONs or reasoning text outside the JSON.
-3. If no bullets match perfectly, select the closest ones and explain in "reasoning".
-
-Respond with JSON:
 {
-  "selected_bullet_ids": ["id1", "id2", ...],
+  "selected_experience_ids": ["exp_id_1", "exp_id_2"],
+  "selected_bullet_ids": ["bullet_id_1", "bullet_id_2", ...],
   "reasoning": "Brief explanation of selection strategy"
 }`,
 		req.JobAnalysis.Title,
@@ -181,31 +206,124 @@ Respond with JSON:
 		strings.Join(req.JobAnalysis.PreferredSkills, ", "),
 		strings.Join(req.JobAnalysis.Keywords, ", "),
 		req.JobAnalysis.Summary,
+		minExp,
+		maxExp,
+		maxBullets, req.TargetPages,
 		bulletsText.String(),
-		req.MaxBullets,
+	)
+
+	log.Printf("SelectExperienceBullets prompt: %s", prompt)
+
+	response, err := c.chatCompletion(ctx, c.config.ModelAnalysis, prompt, 0.3)
+	if err != nil {
+		return nil, fmt.Errorf("groq: select experience bullets failed: %w", err)
+	}
+
+	var result struct {
+		SelectedExperienceIDs []string `json:"selected_experience_ids"`
+		SelectedBulletIDs     []string `json:"selected_bullet_ids"`
+		Reasoning             string   `json:"reasoning"`
+	}
+
+	if err := json.Unmarshal([]byte(cleanJSON(response)), &result); err != nil {
+		log.Printf("json to parse: %s", cleanJSON(response))
+		return nil, fmt.Errorf("groq: failed to parse experience bullet selection: %w", err)
+	}
+
+	return &ports.ExperienceBulletSelection{
+		SelectedExperienceIDs: result.SelectedExperienceIDs,
+		SelectedBulletIDs:     result.SelectedBulletIDs,
+		Reasoning:             result.Reasoning,
+	}, nil
+}
+
+// SelectProjectBullets selects bullets from Projects with strict thresholds.
+// Rules: Match Rate > 70%, projects are optional "fillers".
+func (c *Client) SelectProjectBullets(ctx context.Context, req ports.SelectProjectBulletsRequest) (*ports.ProjectBulletSelection, error) {
+	// If no space available, return empty selection.
+	if !req.SpaceAvailable {
+		return &ports.ProjectBulletSelection{
+			SelectedProjectIDs:       []string{},
+			SelectedBulletsByProject: make(map[string][]string),
+			Reasoning:                "No space available for projects",
+		}, nil
+	}
+
+	// Build project list with bullets.
+	var projectsText strings.Builder
+	for i, project := range req.AvailableProjects {
+		fmt.Fprintf(&projectsText, "\n### Project %d: %s [PROJECT_ID: %s]\n", i+1, project.Name, project.ID)
+		if project.Description != nil {
+			fmt.Fprintf(&projectsText, "Description: %s\n", *project.Description)
+		}
+		fmt.Fprintf(&projectsText, "Tech Stack: %s\n", strings.Join(project.TechStack, ", "))
+		fmt.Fprintf(&projectsText, "Bullets:\n")
+		for j, bullet := range project.Bullets {
+			fmt.Fprintf(&projectsText, "  %d. [BULLET_ID: %s] %s\n", j+1, bullet.ID, bullet.Content)
+		}
+	}
+
+	prompt := fmt.Sprintf(`You are an expert resume consultant. Select the most relevant PROJECT bullets.
+
+=== JOB REQUIREMENTS ===
+Title: %s
+Company: %s
+Required Skills: %s
+Keywords: %s
+
+=== STRICT SELECTION RULES (CRITICAL) ===
+
+1. Projects are "SECOND CLASS CITIZENS" - optional fillers.
+2. QUANTITY: Select EXACTLY %d projects. If the available projects are fewer than this target, select ALL available projects.
+3. THRESHOLD: Ideally, include bullets with match rate > 70%%.
+4. FALLBACK: If a selected project has NO bullets meeting the 70%% threshold, you MUST select the SINGLE highest-scoring bullet. Never leave a selected project empty.
+5. Maximum 2-3 bullets per project. Prioritize: Direct skill matches > Quantifiable achievements > Recent projects > Relevant industry.
+
+=== AVAILABLE PROJECTS ===
+%s
+
+=== OUTPUT FORMAT ===
+Return ONLY a JSON object. No markdown, no explanation outside JSON.
+
+{
+  "selected_project_ids": ["proj_id_1"],
+  "selected_bullets_by_project": {
+    "proj_id_1": ["bullet_id_1", "bullet_id_2"]
+  },
+  "reasoning": "Brief explanation of selection strategy"
+}`,
+		req.JobAnalysis.Title,
+		req.JobAnalysis.Company,
+		strings.Join(req.JobAnalysis.RequiredSkills, ", "),
+		strings.Join(req.JobAnalysis.Keywords, ", "),
+		req.TargetNumber,
+		projectsText.String(),
 	)
 
 	response, err := c.chatCompletion(ctx, c.config.ModelAnalysis, prompt, 0.3)
 	if err != nil {
-		return nil, fmt.Errorf("groq: select bullets failed: %w", err)
+		return nil, fmt.Errorf("groq: select project bullets failed: %w", err)
 	}
 
 	var result struct {
-		SelectedBulletIDs []string `json:"selected_bullet_ids"`
-		Reasoning         string   `json:"reasoning"`
+		SelectedProjectIDs       []string            `json:"selected_project_ids"`
+		SelectedBulletsByProject map[string][]string `json:"selected_bullets_by_project"`
+		Reasoning                string              `json:"reasoning"`
 	}
 
-	// cleanedResponse handles cases where the model "thinks" before outputting JSON
-	cleanedResponse := cleanJSON(response)
-
-	if err := json.Unmarshal([]byte(cleanedResponse), &result); err != nil {
-		log.Printf("json to parse: %s", cleanedResponse)
-		return nil, fmt.Errorf("groq: failed to parse bullet selection: %w", err)
+	if err := json.Unmarshal([]byte(cleanJSON(response)), &result); err != nil {
+		log.Printf("json to parse: %s", cleanJSON(response))
+		return nil, fmt.Errorf("groq: failed to parse project bullet selection: %w", err)
 	}
 
-	return &ports.BulletSelection{
-		SelectedBulletIDs: result.SelectedBulletIDs,
-		Reasoning:         result.Reasoning,
+	if result.SelectedBulletsByProject == nil {
+		result.SelectedBulletsByProject = make(map[string][]string)
+	}
+
+	return &ports.ProjectBulletSelection{
+		SelectedProjectIDs:       result.SelectedProjectIDs,
+		SelectedBulletsByProject: result.SelectedBulletsByProject,
+		Reasoning:                result.Reasoning,
 	}, nil
 }
 
@@ -432,6 +550,194 @@ Respond with JSON:
 	}
 
 	return &score, nil
+}
+
+// TailorProjectBullet rewrites a project bullet to better match job requirements.
+func (c *Client) TailorProjectBullet(ctx context.Context, req ports.TailorProjectBulletRequest) (*ports.TailoredBulletResult, error) {
+	projectContext := req.Project.Name
+	if req.Project.Description != nil {
+		projectContext += ": " + *req.Project.Description
+	}
+
+	prompt := fmt.Sprintf(`You are an expert Resume Writer. Optimize this PROJECT bullet point.
+
+ORIGINAL BULLET:
+%s
+
+PROJECT CONTEXT:
+- Project: %s
+- Tech Stack: %s
+
+TARGET JOB:
+- Title: %s
+- Required Skills: %s
+- Keywords: %s
+
+TASK INSTRUCTIONS:
+1. Polish the bullet for grammar and clarity.
+2. Emphasize technical skills that match the job requirements.
+3. Include measurable outcomes if possible.
+4. Write in %s.
+
+SMART BOLDING:
+Apply **bold** to:
+- Technologies from tech stack that match job requirements
+- Quantifiable metrics (e.g., **50%% faster**, **10k users**)
+- Strong action verbs
+*Constraint:* Maximum 3-4 bolded terms.
+
+IMPORTANT: Return ONLY JSON. No markdown blocks.
+
+{
+  "tailored_content": "The optimized bullet with **markdown** formatting",
+  "keywords": ["matched", "keywords"]
+}`,
+		req.Bullet.Content,
+		projectContext,
+		strings.Join(req.Project.TechStack, ", "),
+		req.JobAnalysis.Title,
+		strings.Join(req.JobAnalysis.RequiredSkills, ", "),
+		strings.Join(req.JobAnalysis.Keywords, ", "),
+		req.TargetLanguage,
+	)
+
+	response, err := c.chatCompletion(ctx, c.config.ModelGeneration, prompt, 0.7)
+	if err != nil {
+		return nil, fmt.Errorf("groq: tailor project bullet failed: %w", err)
+	}
+
+	var result struct {
+		TailoredContent string   `json:"tailored_content"`
+		Keywords        []string `json:"keywords"`
+	}
+
+	if err := json.Unmarshal([]byte(cleanJSON(response)), &result); err != nil {
+		log.Printf("json to parse: %s", cleanJSON(response))
+		return nil, fmt.Errorf("groq: failed to parse tailored project bullet: %w", err)
+	}
+
+	return &ports.TailoredBulletResult{
+		OriginalID:      req.Bullet.ID,
+		TailoredContent: result.TailoredContent,
+		Keywords:        result.Keywords,
+	}, nil
+}
+
+// CondenseContent selects which bullets to KEEP to fit within target page count.
+// CRITICAL: This does NOT rewrite content - only decides what to remove.
+// The AI acts as a "Ruthless Layout Editor".
+func (c *Client) CondenseContent(ctx context.Context, req ports.CondenseContentRequest) (*ports.CondenseContentResult, error) {
+	// Build experiences text with bullet IDs.
+	var experiencesText strings.Builder
+	var allExpBulletIDs []string
+	for _, exp := range req.Content.Experiences {
+		fmt.Fprintf(&experiencesText, "\n### %s at %s [EXP_ID: %s]\n", exp.Title, exp.Organization, exp.ExperienceID)
+		for _, bullet := range exp.Bullets {
+			fmt.Fprintf(&experiencesText, "- [BULLET_ID: %s] %s\n", bullet.BulletID, bullet.TailoredContent)
+			allExpBulletIDs = append(allExpBulletIDs, bullet.BulletID)
+		}
+	}
+
+	// Build projects text with bullet IDs (if any).
+	var projectsText strings.Builder
+	var allProjBulletIDs []string
+	hasProjects := len(req.Content.Projects) > 0
+	if hasProjects {
+		for _, proj := range req.Content.Projects {
+			fmt.Fprintf(&projectsText, "\n### %s [PROJECT_ID: %s]\n", proj.Name, proj.ProjectID)
+			for _, bullet := range proj.Bullets {
+				fmt.Fprintf(&projectsText, "- [BULLET_ID: %s] %s\n", bullet.BulletID, bullet.TailoredContent)
+				allProjBulletIDs = append(allProjBulletIDs, bullet.BulletID)
+			}
+		}
+	}
+
+	// Determine phase-specific instructions.
+	var phaseInstructions string
+	switch req.Phase {
+	case 1:
+		phaseInstructions = `PHASE 1: Remove Project Bullets First
+- Projects are OPTIONAL "filler" content.
+- Remove the least relevant project bullets first.
+- Keep at most 1-2 bullets per project.
+- If a project has no bullets left, mark it for removal.`
+	case 2:
+		phaseInstructions = `PHASE 2: Remove Entire Projects Section
+- The resume is still over the page limit after Phase 1.
+- REMOVE ALL PROJECT BULLETS. Projects must go entirely.
+- Return empty lists for project_bullet_ids_to_keep.
+- Set remove_projects to true.`
+	case 3:
+		phaseInstructions = `PHASE 3: Trim Experience Bullets (Last Resort)
+- Projects are already removed.
+- Now we must trim work experience bullets.
+- Remove bullets from the OLDEST/least relevant experiences first.
+- EVERY experience must keep at least 1 bullet.
+- Prioritize keeping quantifiable achievements and skill matches.`
+	default:
+		phaseInstructions = `Remove the least relevant bullets starting with projects.`
+	}
+
+	prompt := fmt.Sprintf(`You are a RUTHLESS Layout Editor. The resume is %d pages but MUST fit in %d page(s).
+Reduction needed: approximately %d%%.
+
+%s
+
+=== CURRENT EXPERIENCES ===
+%s
+
+=== CURRENT PROJECTS ===
+%s
+
+=== CRITICAL RULES ===
+1. DO NOT REWRITE ANY TEXT. Preserve original content exactly.
+2. Return lists of bullet IDs to KEEP, not to remove.
+3. Every experience MUST have at least 1 bullet.
+4. Be aggressive - it's better to have a clean 1-page resume than a cramped 2-page.
+
+=== OUTPUT FORMAT ===
+Return ONLY a JSON object. No markdown, no explanation outside JSON.
+
+{
+  "experience_bullet_ids_to_keep": ["bullet_id_1", "bullet_id_2"],
+  "project_bullet_ids_to_keep": ["proj_bullet_1"],
+  "remove_projects": false
+}`,
+		req.CurrentPages,
+		req.TargetPages,
+		req.ReductionPercentage,
+		phaseInstructions,
+		experiencesText.String(),
+		projectsText.String(),
+	)
+
+	response, err := c.chatCompletion(ctx, c.config.ModelAnalysis, prompt, 0.2)
+	if err != nil {
+		return nil, fmt.Errorf("groq: condense content failed: %w", err)
+	}
+
+	var result struct {
+		ExpBulletIDsToKeep  []string `json:"experience_bullet_ids_to_keep"`
+		ProjBulletIDsToKeep []string `json:"project_bullet_ids_to_keep"`
+		RemoveProjects      bool     `json:"remove_projects"`
+	}
+
+	if err := json.Unmarshal([]byte(cleanJSON(response)), &result); err != nil {
+		log.Printf("json to parse: %s", cleanJSON(response))
+		return nil, fmt.Errorf("groq: failed to parse condensed content: %w", err)
+	}
+
+	// If Phase 2, force remove all projects.
+	if req.Phase == 2 {
+		result.RemoveProjects = true
+		result.ProjBulletIDsToKeep = []string{}
+	}
+
+	return &ports.CondenseContentResult{
+		KeepBulletIDs:        result.ExpBulletIDsToKeep,
+		KeepProjectBulletIDs: result.ProjBulletIDsToKeep,
+		RemoveProjects:       result.RemoveProjects,
+	}, nil
 }
 
 // Close releases any resources held by the AI provider.

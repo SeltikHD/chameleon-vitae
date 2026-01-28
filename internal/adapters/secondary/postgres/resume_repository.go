@@ -41,10 +41,10 @@ func (r *ResumeRepository) Create(ctx context.Context, resume *domain.Resume) er
 	query := `
 		INSERT INTO resumes (
 			id, user_id, job_description, job_title, company_name, job_url,
-			target_language, selected_bullets, generated_content, pdf_url,
+			target_language, target_pages, selected_bullets, generated_content, pdf_url,
 			score, notes, status, created_at, updated_at
 		) VALUES (
-			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15
+			$1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16
 		)
 	`
 
@@ -56,6 +56,7 @@ func (r *ResumeRepository) Create(ctx context.Context, resume *domain.Resume) er
 		resume.CompanyName,
 		resume.JobURL,
 		resume.TargetLanguage,
+		resume.TargetPages,
 		resume.SelectedBullets,
 		contentJSON,
 		resume.PDFURL,
@@ -76,7 +77,7 @@ func (r *ResumeRepository) Create(ctx context.Context, resume *domain.Resume) er
 func (r *ResumeRepository) GetByID(ctx context.Context, id string) (*domain.Resume, error) {
 	query := `
 		SELECT id, user_id, job_description, job_title, company_name, job_url,
-			   target_language, selected_bullets, generated_content, pdf_url,
+			   target_language, target_pages, selected_bullets, generated_content, pdf_url,
 			   score, notes, status, created_at, updated_at
 		FROM resumes
 		WHERE id = $1
@@ -95,7 +96,7 @@ func (r *ResumeRepository) ListByUserID(ctx context.Context, userID string, opts
 
 	query := `
 		SELECT id, user_id, job_description, job_title, company_name, job_url,
-			   target_language, selected_bullets, generated_content, pdf_url,
+			   target_language, target_pages, selected_bullets, generated_content, pdf_url,
 			   score, notes, status, created_at, updated_at
 		FROM resumes
 		WHERE user_id = $1
@@ -127,7 +128,7 @@ func (r *ResumeRepository) ListByUserIDAndStatus(ctx context.Context, userID str
 
 	query := `
 		SELECT id, user_id, job_description, job_title, company_name, job_url,
-			   target_language, selected_bullets, generated_content, pdf_url,
+			   target_language, target_pages, selected_bullets, generated_content, pdf_url,
 			   score, notes, status, created_at, updated_at
 		FROM resumes
 		WHERE user_id = $1 AND status = $2
@@ -169,13 +170,14 @@ func (r *ResumeRepository) Update(ctx context.Context, resume *domain.Resume) er
 			company_name = $4,
 			job_url = $5,
 			target_language = $6,
-			selected_bullets = $7,
-			generated_content = $8,
-			pdf_url = $9,
-			score = $10,
-			notes = $11,
-			status = $12,
-			updated_at = $13
+			target_pages = $7,
+			selected_bullets = $8,
+			generated_content = $9,
+			pdf_url = $10,
+			score = $11,
+			notes = $12,
+			status = $13,
+			updated_at = $14
 		WHERE id = $1
 	`
 
@@ -186,6 +188,7 @@ func (r *ResumeRepository) Update(ctx context.Context, resume *domain.Resume) er
 		resume.CompanyName,
 		resume.JobURL,
 		resume.TargetLanguage,
+		resume.TargetPages,
 		resume.SelectedBullets,
 		contentJSON,
 		resume.PDFURL,
@@ -236,6 +239,7 @@ func (r *ResumeRepository) scanResume(row pgx.Row) (*domain.Resume, error) {
 		&resume.CompanyName,
 		&resume.JobURL,
 		&resume.TargetLanguage,
+		&resume.TargetPages,
 		&resume.SelectedBullets,
 		&contentJSON,
 		&resume.PDFURL,
@@ -287,6 +291,7 @@ func (r *ResumeRepository) scanResumes(rows pgx.Rows) ([]domain.Resume, error) {
 			&resume.CompanyName,
 			&resume.JobURL,
 			&resume.TargetLanguage,
+			&resume.TargetPages,
 			&resume.SelectedBullets,
 			&contentJSON,
 			&resume.PDFURL,

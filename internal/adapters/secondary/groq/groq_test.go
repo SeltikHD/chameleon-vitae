@@ -66,7 +66,8 @@ func TestGroqClientInterface(t *testing.T) {
 	// Just verify the methods exist and have correct signatures.
 	// These would fail to compile if signatures don't match.
 	_ = client.AnalyzeJob
-	_ = client.SelectBullets
+	_ = client.SelectExperienceBullets
+	_ = client.SelectProjectBullets
 	_ = client.TailorBullet
 	_ = client.GenerateSummary
 	_ = client.ScoreMatch
