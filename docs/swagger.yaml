@@ -535,6 +535,10 @@ definitions:
         items:
           $ref: '#/definitions/internal_adapters_primary_http.TailoredExperienceDTO'
         type: array
+      projects:
+        items:
+          $ref: '#/definitions/internal_adapters_primary_http.TailoredProjectDTO'
+        type: array
       skills:
         items:
           type: string
@@ -733,6 +737,29 @@ definitions:
       title:
         type: string
     type: object
+  internal_adapters_primary_http.TailoredProjectDTO:
+    properties:
+      bullets:
+        items:
+          $ref: '#/definitions/internal_adapters_primary_http.TailoredBulletDTO'
+        type: array
+      description:
+        type: string
+      end_date:
+        type: string
+      name:
+        type: string
+      project_id:
+        type: string
+      start_date:
+        type: string
+      tech_stack:
+        items:
+          type: string
+        type: array
+      url:
+        type: string
+    type: object
   internal_adapters_primary_http.UpdateBulletRequest:
     properties:
       content:
@@ -861,6 +888,24 @@ definitions:
         type: string
       target_pages:
         example: 2
+        type: integer
+    type: object
+  internal_adapters_primary_http.UpdateResumeRequest:
+    properties:
+      generated_content:
+        $ref: '#/definitions/internal_adapters_primary_http.ResumeContentDTO'
+      job_description:
+        type: string
+      notes:
+        type: string
+      status:
+        example: draft
+        type: string
+      target_language:
+        example: en
+        type: string
+      target_pages:
+        example: 1
         type: integer
     type: object
   internal_adapters_primary_http.UpdateUserRequest:
@@ -2092,6 +2137,54 @@ paths:
       security:
       - BearerAuth: []
       summary: Get resume
+      tags:
+      - resumes
+    put:
+      consumes:
+      - application/json
+      description: Updates resume fields including generated content for manual editing
+      parameters:
+      - description: Resume ID
+        in: path
+        name: resumeID
+        required: true
+        type: string
+      - description: Resume update data
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/internal_adapters_primary_http.UpdateResumeRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/internal_adapters_primary_http.ResumeResponse'
+        "400":
+          description: Invalid request body
+          schema:
+            $ref: '#/definitions/internal_adapters_primary_http.ErrorResponse'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/internal_adapters_primary_http.ErrorResponse'
+        "404":
+          description: Resume not found
+          schema:
+            $ref: '#/definitions/internal_adapters_primary_http.ErrorResponse'
+        "422":
+          description: Validation failed
+          schema:
+            $ref: '#/definitions/internal_adapters_primary_http.ErrorResponse'
+        "500":
+          description: Internal server error
+          schema:
+            $ref: '#/definitions/internal_adapters_primary_http.ErrorResponse'
+      security:
+      - BearerAuth: []
+      summary: Update resume
       tags:
       - resumes
   /v1/resumes/{resumeID}/content:

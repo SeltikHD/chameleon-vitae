@@ -424,6 +424,7 @@ type ResumeResponse struct {
 type ResumeContentDTO struct {
 	Summary     string                  `json:"summary"`
 	Experiences []TailoredExperienceDTO `json:"experiences"`
+	Projects    []TailoredProjectDTO    `json:"projects,omitempty"`
 	Skills      []string                `json:"skills"`
 	Analysis    *ResumeAnalysisDTO      `json:"analysis,omitempty"`
 }
@@ -499,11 +500,34 @@ type TailorAnalysis struct {
 	Recommendations []string `json:"recommendations" example:"Consider adding cloud experience"`
 }
 
-// UpdateResumeContentRequest represents the request for updating resume content.
+// UpdateResumeContentRequest represents the request for updating resume status (PATCH).
 type UpdateResumeContentRequest struct {
 	Status      string  `json:"status" example:"reviewed"`
 	Notes       *string `json:"notes,omitempty" example:"Made adjustments to summary"`
 	TargetPages *int    `json:"target_pages,omitempty" example:"2"`
+}
+
+// UpdateResumeRequest represents the request for full resume update (PUT).
+// All fields are optional - only specified fields are updated.
+type UpdateResumeRequest struct {
+	JobDescription   *string           `json:"job_description,omitempty"`
+	TargetLanguage   *string           `json:"target_language,omitempty" example:"en"`
+	TargetPages      *int              `json:"target_pages,omitempty" example:"1"`
+	Notes            *string           `json:"notes,omitempty"`
+	GeneratedContent *ResumeContentDTO `json:"generated_content,omitempty"`
+	Status           *string           `json:"status,omitempty" example:"draft"`
+}
+
+// TailoredProjectDTO represents a tailored project entry for API requests/responses.
+type TailoredProjectDTO struct {
+	ProjectID   string              `json:"project_id"`
+	Name        string              `json:"name"`
+	Description *string             `json:"description,omitempty"`
+	TechStack   []string            `json:"tech_stack"`
+	URL         *string             `json:"url,omitempty"`
+	StartDate   *string             `json:"start_date,omitempty"`
+	EndDate     *string             `json:"end_date,omitempty"`
+	Bullets     []TailoredBulletDTO `json:"bullets"`
 }
 
 // ListResumesResponse represents the paginated list of resumes.

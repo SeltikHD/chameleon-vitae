@@ -262,6 +262,7 @@ func (r *Router) setupRoutes() {
 
 				resume.Route("/{resumeID}", func(resumeByID chi.Router) {
 					resumeByID.Get("/", r.resumeHandler.Get)
+					resumeByID.Put("/", r.resumeHandler.Update)
 					resumeByID.Delete("/", r.resumeHandler.Delete)
 					resumeByID.Post("/tailor", r.resumeHandler.Tailor)
 					resumeByID.Patch("/content", r.resumeHandler.UpdateStatus)

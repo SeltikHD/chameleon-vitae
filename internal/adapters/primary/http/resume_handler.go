@@ -265,6 +265,153 @@ func (h *ResumeHandler) Tailor(w http.ResponseWriter, r *http.Request) {
 	respondJSON(w, http.StatusOK, response)
 }
 
+// Update updates a resume with new content.
+//
+//	@Summary		Update resume
+//	@Description	Updates resume fields including generated content for manual editing
+//	@Tags			resumes
+//	@Accept			json
+//	@Produce		json
+//	@Security		BearerAuth
+//	@Param			resumeID	path		string				true	"Resume ID"
+//	@Param			request		body		UpdateResumeRequest	true	"Resume update data"
+//	@Success		200			{object}	ResumeResponse
+//	@Failure		400			{object}	ErrorResponse	"Invalid request body"
+//	@Failure		401			{object}	ErrorResponse	"Unauthorized"
+//	@Failure		404			{object}	ErrorResponse	"Resume not found"
+//	@Failure		422			{object}	ErrorResponse	"Validation failed"
+//	@Failure		500			{object}	ErrorResponse	"Internal server error"
+//	@Router			/v1/resumes/{resumeID} [put]
+func (h *ResumeHandler) Update(w http.ResponseWriter, r *http.Request) {
+	authUser, ok := GetAuthenticatedUser(r.Context())
+	if !ok {
+		respondError(w, http.StatusUnauthorized, "UNAUTHORIZED", "User not authenticated")
+		return
+	}
+
+	resumeID := chi.URLParam(r, "resumeID")
+	if resumeID == "" {
+		respondError(w, http.StatusBadRequest, "INVALID_REQUEST", "Resume ID is required")
+		return
+	}
+
+	// Verify ownership first.
+	existing, err := h.resumeService.GetResume(r.Context(), resumeID)
+	if err != nil {
+		if errors.Is(err, domain.ErrResumeNotFound) {
+			respondError(w, http.StatusNotFound, "RESUME_NOT_FOUND", "Resume not found")
+			return
+		}
+		respondError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to verify resume")
+		return
+	}
+	if existing.UserID != authUser.ID {
+		respondError(w, http.StatusNotFound, "RESUME_NOT_FOUND", "Resume not found")
+		return
+	}
+
+	var req UpdateResumeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		respondError(w, http.StatusBadRequest, "INVALID_REQUEST", "Invalid request body")
+		return
+	}
+
+	// Map DTO to service request.
+	updateReq := services.UpdateResumeRequest{
+		ResumeID:       resumeID,
+		JobDescription: req.JobDescription,
+		TargetLanguage: req.TargetLanguage,
+		TargetPages:    req.TargetPages,
+		Notes:          req.Notes,
+		Status:         req.Status,
+	}
+
+	// Map generated content if provided.
+	if req.GeneratedContent != nil {
+		updateReq.GeneratedContent = mapDTOToResumeContent(req.GeneratedContent)
+	}
+
+	resume, err := h.resumeService.UpdateResume(r.Context(), updateReq)
+	if err != nil {
+		if handleValidationError(w, err) {
+			return
+		}
+		log.Error().Err(err).Str("resume_id", resumeID).Msg("Failed to update resume")
+		respondError(w, http.StatusInternalServerError, "INTERNAL_ERROR", "Failed to update resume")
+		return
+	}
+
+	response := mapResumeToResponse(resume)
+	respondJSON(w, http.StatusOK, response)
+}
+
+// mapDTOToResumeContent maps ResumeContentDTO back to domain.ResumeContent.
+func mapDTOToResumeContent(dto *ResumeContentDTO) *domain.ResumeContent {
+	if dto == nil {
+		return nil
+	}
+
+	experiences := make([]domain.TailoredExperience, 0, len(dto.Experiences))
+	for _, exp := range dto.Experiences {
+		bullets := make([]domain.TailoredBullet, 0, len(exp.Bullets))
+		for _, b := range exp.Bullets {
+			bullets = append(bullets, domain.TailoredBullet{
+				BulletID:        b.BulletID,
+				OriginalContent: b.OriginalContent,
+				TailoredContent: b.TailoredContent,
+			})
+		}
+		experiences = append(experiences, domain.TailoredExperience{
+			ExperienceID: exp.ExperienceID,
+			Title:        exp.Title,
+			Organization: exp.Organization,
+			StartDate:    exp.StartDate,
+			EndDate:      exp.EndDate,
+			IsCurrent:    exp.IsCurrent,
+			Bullets:      bullets,
+		})
+	}
+
+	projects := make([]domain.TailoredProject, 0, len(dto.Projects))
+	for _, proj := range dto.Projects {
+		bullets := make([]domain.TailoredBullet, 0, len(proj.Bullets))
+		for _, b := range proj.Bullets {
+			bullets = append(bullets, domain.TailoredBullet{
+				BulletID:        b.BulletID,
+				OriginalContent: b.OriginalContent,
+				TailoredContent: b.TailoredContent,
+			})
+		}
+		projects = append(projects, domain.TailoredProject{
+			ProjectID:   proj.ProjectID,
+			Name:        proj.Name,
+			Description: proj.Description,
+			TechStack:   proj.TechStack,
+			URL:         proj.URL,
+			StartDate:   proj.StartDate,
+			EndDate:     proj.EndDate,
+			Bullets:     bullets,
+		})
+	}
+
+	content := &domain.ResumeContent{
+		Summary:     dto.Summary,
+		Experiences: experiences,
+		Projects:    projects,
+		Skills:      dto.Skills,
+	}
+
+	if dto.Analysis != nil {
+		content.Analysis = &domain.ResumeAnalysis{
+			MatchedKeywords: dto.Analysis.MatchedKeywords,
+			MissingKeywords: dto.Analysis.MissingKeywords,
+			Recommendations: dto.Analysis.Recommendations,
+		}
+	}
+
+	return content
+}
+
 // UpdateStatus updates the status of a resume.
 //
 //	@Summary		Update resume status/content
@@ -540,9 +687,33 @@ func mapResumeContentToDTO(content *domain.ResumeContent) *ResumeContentDTO {
 		})
 	}
 
+	// Map tailored projects.
+	projects := make([]TailoredProjectDTO, 0, len(content.Projects))
+	for _, proj := range content.Projects {
+		bullets := make([]TailoredBulletDTO, 0, len(proj.Bullets))
+		for _, b := range proj.Bullets {
+			bullets = append(bullets, TailoredBulletDTO{
+				BulletID:        b.BulletID,
+				OriginalContent: b.OriginalContent,
+				TailoredContent: b.TailoredContent,
+			})
+		}
+		projects = append(projects, TailoredProjectDTO{
+			ProjectID:   proj.ProjectID,
+			Name:        proj.Name,
+			Description: proj.Description,
+			TechStack:   proj.TechStack,
+			URL:         proj.URL,
+			StartDate:   proj.StartDate,
+			EndDate:     proj.EndDate,
+			Bullets:     bullets,
+		})
+	}
+
 	dto := &ResumeContentDTO{
 		Summary:     content.Summary,
 		Experiences: experiences,
+		Projects:    projects,
 		Skills:      content.Skills,
 	}
 

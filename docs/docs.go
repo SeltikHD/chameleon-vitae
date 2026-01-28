@@ -1744,6 +1744,80 @@ const docTemplate = `{
                     }
                 }
             },
+            "put": {
+                "security": [
+                    {
+                        "BearerAuth": []
+                    }
+                ],
+                "description": "Updates resume fields including generated content for manual editing",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "resumes"
+                ],
+                "summary": "Update resume",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Resume ID",
+                        "name": "resumeID",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Resume update data",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/internal_adapters_primary_http.UpdateResumeRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/internal_adapters_primary_http.ResumeResponse"
+                        }
+                    },
+                    "400": {
+                        "description": "Invalid request body",
+                        "schema": {
+                            "$ref": "#/definitions/internal_adapters_primary_http.ErrorResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/internal_adapters_primary_http.ErrorResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Resume not found",
+                        "schema": {
+                            "$ref": "#/definitions/internal_adapters_primary_http.ErrorResponse"
+                        }
+                    },
+                    "422": {
+                        "description": "Validation failed",
+                        "schema": {
+                            "$ref": "#/definitions/internal_adapters_primary_http.ErrorResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal server error",
+                        "schema": {
+                            "$ref": "#/definitions/internal_adapters_primary_http.ErrorResponse"
+                        }
+                    }
+                }
+            },
             "delete": {
                 "security": [
                     {
@@ -2990,6 +3064,12 @@ const docTemplate = `{
                         "$ref": "#/definitions/internal_adapters_primary_http.TailoredExperienceDTO"
                     }
                 },
+                "projects": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_adapters_primary_http.TailoredProjectDTO"
+                    }
+                },
                 "skills": {
                     "type": "array",
                     "items": {
@@ -3271,6 +3351,41 @@ const docTemplate = `{
                 }
             }
         },
+        "internal_adapters_primary_http.TailoredProjectDTO": {
+            "type": "object",
+            "properties": {
+                "bullets": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/internal_adapters_primary_http.TailoredBulletDTO"
+                    }
+                },
+                "description": {
+                    "type": "string"
+                },
+                "end_date": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "project_id": {
+                    "type": "string"
+                },
+                "start_date": {
+                    "type": "string"
+                },
+                "tech_stack": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "url": {
+                    "type": "string"
+                }
+            }
+        },
         "internal_adapters_primary_http.UpdateBulletRequest": {
             "type": "object",
             "properties": {
@@ -3448,6 +3563,32 @@ const docTemplate = `{
                 "target_pages": {
                     "type": "integer",
                     "example": 2
+                }
+            }
+        },
+        "internal_adapters_primary_http.UpdateResumeRequest": {
+            "type": "object",
+            "properties": {
+                "generated_content": {
+                    "$ref": "#/definitions/internal_adapters_primary_http.ResumeContentDTO"
+                },
+                "job_description": {
+                    "type": "string"
+                },
+                "notes": {
+                    "type": "string"
+                },
+                "status": {
+                    "type": "string",
+                    "example": "draft"
+                },
+                "target_language": {
+                    "type": "string",
+                    "example": "en"
+                },
+                "target_pages": {
+                    "type": "integer",
+                    "example": 1
                 }
             }
         },
