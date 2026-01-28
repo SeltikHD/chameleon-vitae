@@ -15,10 +15,10 @@ type ResumeTemplateData struct {
 	User        *domain.User
 	Resume      *domain.Resume
 	Education   []domain.Education
-	Projects    []domain.Project
+	ProjectsMap map[string]domain.Project // Lookup map for project metadata (tech stack, URLs, etc.)
 	Languages   []domain.SpokenLanguage
 	Skills      []domain.Skill
-	FontSize    int    // Base font size in pt (11, 10, or 9)
+	FontSize    int    // Base font size in pt (10, 9, or 8)
 	ShowSummary bool   // Whether to show the professional summary
 	Locale      Locale // Locale for internationalization (defaults to en-US)
 }
@@ -84,9 +84,9 @@ func (t *JakeResumeTemplate) Render(data ResumeTemplateData) string {
 		sb.WriteString(t.renderExperience(data.Resume.GeneratedContent.Experiences, i18n))
 	}
 
-	// Projects section (buffer section - can be dropped for one-page fit)
-	if len(data.Projects) > 0 {
-		sb.WriteString(t.renderProjects(data.Projects, i18n))
+	// Projects section (buffer section - uses tailored projects from GeneratedContent)
+	if data.Resume.GeneratedContent != nil && len(data.Resume.GeneratedContent.Projects) > 0 {
+		sb.WriteString(t.renderProjects(data.Resume.GeneratedContent.Projects, data.ProjectsMap, i18n))
 	}
 
 	// Languages section (if any)
@@ -114,7 +114,7 @@ func (t *JakeResumeTemplate) renderHead(data ResumeTemplateData) string {
 
 	baseFontSize := data.FontSize
 	if baseFontSize == 0 {
-		baseFontSize = 11
+		baseFontSize = 10 // Default to 10pt (can scale down to 9pt, 8pt)
 	}
 
 	return fmt.Sprintf(`<!DOCTYPE html>
@@ -190,6 +190,7 @@ func (t *JakeResumeTemplate) renderHead(data ResumeTemplateData) string {
         /* Section styling */
         .resume-section {
             margin-bottom: 8pt;
+            break-inside: avoid;
         }
 
         .section-title {
@@ -200,6 +201,7 @@ func (t *JakeResumeTemplate) renderHead(data ResumeTemplateData) string {
             border-bottom: 1pt solid #000;
             padding-bottom: 2pt;
             margin-bottom: 4pt;
+            break-after: avoid;
         }
 
         /* Professional Summary */
@@ -216,6 +218,25 @@ func (t *JakeResumeTemplate) renderHead(data ResumeTemplateData) string {
         /* Entry (Education, Experience, Project) */
         .resume-entry {
             margin-bottom: 6pt;
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+
+        /* Experience-specific entry styling */
+        .experience-entry {
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+
+        /* Project-specific entry styling */
+        .project-entry {
+            break-inside: avoid;
+            page-break-inside: avoid;
+        }
+
+        /* Project section - can be fully removed if needed */
+        .project-section {
+            break-inside: avoid;
         }
 
         .entry-header {
@@ -498,7 +519,7 @@ func (t *JakeResumeTemplate) renderExperience(experiences []domain.TailoredExper
 	})
 
 	for _, exp := range experiences {
-		sb.WriteString(`<div class="resume-entry">`)
+		sb.WriteString(`<div class="resume-entry experience-entry">`)
 
 		// First line: Title | Dates
 		sb.WriteString(`<div class="entry-header">`)
@@ -532,48 +553,90 @@ func (t *JakeResumeTemplate) renderExperience(experiences []domain.TailoredExper
 	return sb.String()
 }
 
-// renderProjects generates the projects section.
-func (t *JakeResumeTemplate) renderProjects(projects []domain.Project, i18n *I18n) string {
-	if len(projects) == 0 {
+// renderProjects generates the projects section using TailoredProject from GeneratedContent.
+// It uses projectsMap to look up metadata (tech stack, URLs) for each project.
+func (t *JakeResumeTemplate) renderProjects(tailoredProjects []domain.TailoredProject, projectsMap map[string]domain.Project, i18n *I18n) string {
+	if len(tailoredProjects) == 0 {
 		return ""
 	}
 
 	var sb strings.Builder
-	sb.WriteString(`<section class="resume-section">`)
+	sb.WriteString(`<section class="resume-section project-section">`)
 	fmt.Fprintf(&sb, `<h2 class="section-title">%s</h2>`, html.EscapeString(i18n.T(KeyProjects)))
 
-	for _, proj := range projects {
-		sb.WriteString(`<div class="resume-entry">`)
+	for _, tp := range tailoredProjects {
+		sb.WriteString(`<div class="resume-entry project-entry">`)
+
+		// Look up full project metadata from the map.
+		fullProj, hasMetadata := projectsMap[tp.ProjectID]
 
 		// Project header: Name | Tech Stack | Links | Date
 		sb.WriteString(`<div class="entry-header">`)
 		sb.WriteString(`<div class="project-header">`)
-		fmt.Fprintf(&sb, `<span class="project-name">%s</span>`, html.EscapeString(proj.Name))
-		if len(proj.TechStack) > 0 {
+		fmt.Fprintf(&sb, `<span class="project-name">%s</span>`, html.EscapeString(tp.Name))
+
+		// Tech stack from TailoredProject or fallback to full project.
+		techStack := tp.TechStack
+		if len(techStack) == 0 && hasMetadata {
+			techStack = fullProj.TechStack
+		}
+		if len(techStack) > 0 {
 			fmt.Fprintf(&sb, `<span class="project-tech">| %s</span>`,
-				html.EscapeString(strings.Join(proj.TechStack, ", ")))
+				html.EscapeString(strings.Join(techStack, ", ")))
 		}
-		// Discrete project links
-		if proj.RepositoryURL != nil && *proj.RepositoryURL != "" {
+
+		// URLs from TailoredProject or fallback to full project.
+		repoURL := ""
+		demoURL := ""
+		if tp.URL != nil && *tp.URL != "" {
+			demoURL = *tp.URL
+		} else if hasMetadata && fullProj.URL != nil {
+			demoURL = *fullProj.URL
+		}
+		if hasMetadata && fullProj.RepositoryURL != nil && *fullProj.RepositoryURL != "" {
+			repoURL = *fullProj.RepositoryURL
+		}
+
+		if repoURL != "" {
 			fmt.Fprintf(&sb, `<a href="%s" class="project-link">[Source]</a>`,
-				html.EscapeString(*proj.RepositoryURL))
+				html.EscapeString(repoURL))
 		}
-		if proj.URL != nil && *proj.URL != "" {
+		if demoURL != "" {
 			fmt.Fprintf(&sb, `<a href="%s" class="project-link">[Demo]</a>`,
-				html.EscapeString(*proj.URL))
+				html.EscapeString(demoURL))
 		}
 		sb.WriteString(`</div>`)
-		dateStr := formatProjectDateRangeLocalized(proj.StartDate, proj.EndDate, i18n)
+
+		// Date range.
+		var startDate, endDate *string
+		if tp.StartDate != nil {
+			startDate = tp.StartDate
+		} else if hasMetadata && fullProj.StartDate != nil {
+			s := fullProj.StartDate.Format("2006-01-02")
+			startDate = &s
+		}
+		if tp.EndDate != nil {
+			endDate = tp.EndDate
+		} else if hasMetadata && fullProj.EndDate != nil {
+			e := fullProj.EndDate.Format("2006-01-02")
+			endDate = &e
+		}
+		dateStr := formatDateRangeFromStrings(startDate, endDate, i18n)
 		if dateStr != "" {
 			fmt.Fprintf(&sb, `<span class="entry-date">%s</span>`, html.EscapeString(dateStr))
 		}
 		sb.WriteString(`</div>`)
 
-		// Bullets
-		if len(proj.Bullets) > 0 {
+		// Bullets - ONLY use the tailored bullets from GeneratedContent.
+		if len(tp.Bullets) > 0 {
 			sb.WriteString(`<ul class="entry-bullets">`)
-			for _, bullet := range proj.Bullets {
-				fmt.Fprintf(&sb, `<li>%s</li>`, renderMarkdownBold(bullet.Content))
+			for _, bullet := range tp.Bullets {
+				// Use tailored content if available, otherwise original.
+				content := bullet.TailoredContent
+				if content == "" {
+					content = bullet.OriginalContent
+				}
+				fmt.Fprintf(&sb, `<li>%s</li>`, renderMarkdownBold(content))
 			}
 			sb.WriteString(`</ul>`)
 		}
@@ -781,6 +844,38 @@ func formatProjectDateRangeLocalized(startDate, endDate *domain.Date, i18n *I18n
 
 	start := format(startDate)
 	end := format(endDate)
+
+	if start == "" && end == "" {
+		return ""
+	}
+
+	if end == "" {
+		return start
+	}
+
+	if start == "" {
+		return end
+	}
+
+	return start + " – " + end
+}
+
+// formatDateRangeFromStrings formats a date range from string pointers (YYYY-MM-DD format).
+func formatDateRangeFromStrings(startDate, endDate *string, i18n *I18n) string {
+	if (startDate == nil || *startDate == "") && (endDate == nil || *endDate == "") {
+		return ""
+	}
+
+	start := ""
+	end := ""
+
+	if startDate != nil && *startDate != "" {
+		start = i18n.FormatDateString(*startDate)
+	}
+
+	if endDate != nil && *endDate != "" {
+		end = i18n.FormatDateString(*endDate)
+	}
 
 	if start == "" && end == "" {
 		return ""

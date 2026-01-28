@@ -572,6 +572,12 @@ func (s *ResumeService) GeneratePDF(ctx context.Context, req GeneratePDFRequest)
 		return nil, fmt.Errorf("failed to get projects: %w", err)
 	}
 
+	// Build projects map for metadata lookup.
+	projectsMap := make(map[string]domain.Project)
+	for _, p := range projects {
+		projectsMap[p.ID] = p
+	}
+
 	// Get user skills for categorization.
 	skills, err := s.skillRepo.ListByUserID(ctx, resume.UserID)
 	if err != nil {
@@ -584,10 +590,10 @@ func (s *ResumeService) GeneratePDF(ctx context.Context, req GeneratePDFRequest)
 		User:        user,
 		Resume:      resume,
 		Education:   education,
-		Projects:    projects,
+		ProjectsMap: projectsMap,
 		Languages:   languages,
 		Skills:      skills,
-		FontSize:    11, // Default to 11pt
+		FontSize:    10, // Default to 10pt
 		ShowSummary: true,
 		Locale:      ParseLocale(resume.TargetLanguage),
 	})
@@ -711,17 +717,24 @@ func (s *ResumeService) DownloadPDF(ctx context.Context, req DownloadPDFRequest)
 
 	// ========== RUTHLESS PAGE ENFORCEMENT LOOP ==========
 	// Strategy:
-	// Phase 0: Try font size reductions (11 -> 10 -> 9)
+	// Phase 0: Try font size reductions (10 -> 9 -> 8)
 	// Phase 1: Remove project bullets (AI selects which to keep)
 	// Phase 2: Remove entire projects section
 	// Phase 3: Trim experience bullets (last resort)
 
-	fontSizes := []int{11, 10, 9}
+	fontSizes := []int{10, 9, 8}
 	currentContent := resume.GeneratedContent
 	includeProjects := true // Start with projects included
 
 	var pdfBytes []byte
 	var currentPages int
+
+	// Pre-fetch all projects for metadata lookup.
+	allProjects, _ := s.projectRepo.ListByUserIDWithBullets(ctx, resume.UserID)
+	projectsMap := make(map[string]domain.Project)
+	for _, p := range allProjects {
+		projectsMap[p.ID] = p
+	}
 
 	// Build a helper to generate PDF with current settings.
 	generatePDF := func(fontSize int, content *domain.ResumeContent, withProjects bool) ([]byte, int, error) {
@@ -730,28 +743,18 @@ func (s *ResumeService) DownloadPDF(ctx context.Context, req DownloadPDFRequest)
 		tempResume := *resume
 		tempResume.GeneratedContent = content
 
-		// Build projects list based on whether to include them.
-		var projectsForRender []domain.Project
-		if withProjects && content.Projects != nil && len(content.Projects) > 0 {
-			// Get full project data for rendering (need tech stack, URLs, etc.)
-			allProjects, _ := s.projectRepo.ListByUserIDWithBullets(ctx, resume.UserID)
-			projectMap := make(map[string]domain.Project)
-			for _, p := range allProjects {
-				projectMap[p.ID] = p
-			}
-			// Filter to only selected projects.
-			for _, tp := range content.Projects {
-				if fullProj, ok := projectMap[tp.ProjectID]; ok {
-					projectsForRender = append(projectsForRender, fullProj)
-				}
-			}
+		// If not rendering projects, clear them from the content copy.
+		if !withProjects {
+			contentCopy := *content
+			contentCopy.Projects = nil
+			tempResume.GeneratedContent = &contentCopy
 		}
 
 		htmlContent := template.Render(ResumeTemplateData{
 			User:        user,
 			Resume:      &tempResume,
 			Education:   education,
-			Projects:    projectsForRender,
+			ProjectsMap: projectsMap, // Lookup map for project metadata
 			Languages:   languages,
 			Skills:      skills,
 			FontSize:    fontSize,
@@ -813,7 +816,7 @@ func (s *ResumeService) DownloadPDF(ctx context.Context, req DownloadPDFRequest)
 				currentContent = s.applyCondensation(currentContent, condensed)
 
 				// Try generating again with smallest font.
-				pdfBytes, currentPages, err = generatePDF(9, currentContent, includeProjects)
+				pdfBytes, currentPages, err = generatePDF(8, currentContent, includeProjects)
 				if err == nil && currentPages <= resume.TargetPages {
 					goto done
 				}
@@ -832,7 +835,7 @@ func (s *ResumeService) DownloadPDF(ctx context.Context, req DownloadPDFRequest)
 			}
 			includeProjects = false
 
-			pdfBytes, currentPages, err = generatePDF(9, currentContent, includeProjects)
+			pdfBytes, currentPages, err = generatePDF(8, currentContent, includeProjects)
 			if err == nil && currentPages <= resume.TargetPages {
 				goto done
 			}
@@ -853,7 +856,7 @@ func (s *ResumeService) DownloadPDF(ctx context.Context, req DownloadPDFRequest)
 			if condenseErr == nil {
 				currentContent = s.applyCondensation(currentContent, condensed)
 
-				pdfBytes, currentPages, err = generatePDF(9, currentContent, includeProjects)
+				pdfBytes, currentPages, err = generatePDF(8, currentContent, includeProjects)
 				// At this point, we've done all we can.
 			}
 		}
@@ -948,6 +951,70 @@ func (s *ResumeService) generatePDFFilename(user *domain.User, resume *domain.Re
 		return fmt.Sprintf("%s_Resume_%s.pdf", sanitizeFilename(name), sanitizeFilename(*resume.JobTitle))
 	}
 	return fmt.Sprintf("%s_Resume.pdf", sanitizeFilename(name))
+}
+
+// UpdateResumeRequest contains parameters for updating a resume (PUT).
+type UpdateResumeRequest struct {
+	ResumeID         string
+	JobDescription   *string
+	TargetLanguage   *string
+	TargetPages      *int
+	Notes            *string
+	GeneratedContent *domain.ResumeContent
+	Status           *string
+}
+
+// UpdateResume updates a resume with all provided fields.
+func (s *ResumeService) UpdateResume(ctx context.Context, req UpdateResumeRequest) (*domain.Resume, error) {
+	resume, err := s.resumeRepo.GetByID(ctx, req.ResumeID)
+	if err != nil {
+		return nil, fmt.Errorf("failed to get resume: %w", err)
+	}
+
+	// Update fields if provided.
+	if req.JobDescription != nil {
+		resume.JobDescription = *req.JobDescription
+	}
+
+	if req.TargetLanguage != nil && *req.TargetLanguage != "" {
+		resume.TargetLanguage = *req.TargetLanguage
+	}
+
+	if req.TargetPages != nil && *req.TargetPages > 0 {
+		if err := resume.SetTargetPages(*req.TargetPages); err != nil {
+			return nil, err
+		}
+	}
+
+	if req.Notes != nil {
+		resume.Notes = req.Notes
+	}
+
+	if req.GeneratedContent != nil {
+		resume.SetGeneratedContent(req.GeneratedContent)
+	}
+
+	if req.Status != nil && *req.Status != "" {
+		newStatus, parseErr := domain.ParseResumeStatus(*req.Status)
+		if parseErr != nil {
+			return nil, parseErr
+		}
+		if err := resume.TransitionStatus(newStatus); err != nil {
+			return nil, err
+		}
+	}
+
+	// Invalidate cached PDF since content changed.
+	if req.GeneratedContent != nil || req.TargetPages != nil || req.TargetLanguage != nil {
+		// Clear the PDF URL to force regeneration.
+		resume.PDFURL = nil
+	}
+
+	if err := s.resumeRepo.Update(ctx, resume); err != nil {
+		return nil, fmt.Errorf("failed to update resume: %w", err)
+	}
+
+	return resume, nil
 }
 
 // UpdateResumeStatusRequest contains parameters for updating resume status.
