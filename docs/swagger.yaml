@@ -207,6 +207,9 @@ definitions:
       target_language:
         example: en
         type: string
+      target_pages:
+        example: 1
+        type: integer
     type: object
   internal_adapters_primary_http.CreateSpokenLanguageRequest:
     properties:
@@ -578,6 +581,9 @@ definitions:
       target_language:
         example: en
         type: string
+      target_pages:
+        example: 1
+        type: integer
       updated_at:
         example: "2026-01-09T10:00:00Z"
         type: string
@@ -853,6 +859,9 @@ definitions:
       status:
         example: reviewed
         type: string
+      target_pages:
+        example: 2
+        type: integer
     type: object
   internal_adapters_primary_http.UpdateUserRequest:
     properties:

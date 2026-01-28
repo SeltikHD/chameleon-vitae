@@ -157,6 +157,12 @@ func (h *ResumeHandler) Create(w http.ResponseWriter, r *http.Request) {
 		UserID:         authUser.ID,
 		JobDescription: req.JobDescription,
 		TargetLanguage: req.TargetLanguage,
+		TargetPages:    req.TargetPages,
+	}
+
+	// Default to 1 page if not specified
+	if createReq.TargetPages == 0 {
+		createReq.TargetPages = 1
 	}
 
 	if req.JobTitle != "" {
@@ -480,6 +486,7 @@ func mapResumeToResponse(resume *domain.Resume) ResumeResponse {
 		SelectedBullets: resume.SelectedBullets,
 		Score:           resume.Score.Int(),
 		Status:          string(resume.Status),
+		TargetPages:     resume.TargetPages,
 		CreatedAt:       resume.CreatedAt,
 		UpdatedAt:       resume.UpdatedAt,
 	}

@@ -2521,6 +2521,10 @@ const docTemplate = `{
                 "target_language": {
                     "type": "string",
                     "example": "en"
+                },
+                "target_pages": {
+                    "type": "integer",
+                    "example": 1
                 }
             }
         },
@@ -3051,6 +3055,10 @@ const docTemplate = `{
                     "type": "string",
                     "example": "en"
                 },
+                "target_pages": {
+                    "type": "integer",
+                    "example": 1
+                },
                 "updated_at": {
                     "type": "string",
                     "example": "2026-01-09T10:00:00Z"
@@ -3436,6 +3444,10 @@ const docTemplate = `{
                 "status": {
                     "type": "string",
                     "example": "reviewed"
+                },
+                "target_pages": {
+                    "type": "integer",
+                    "example": 2
                 }
             }
         },

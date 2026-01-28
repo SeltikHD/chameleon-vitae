@@ -409,6 +409,7 @@ type ResumeResponse struct {
 	JobURL           string            `json:"job_url,omitempty" example:"https://linkedin.com/jobs/..."`
 	JobDescription   string            `json:"job_description,omitempty"`
 	TargetLanguage   string            `json:"target_language" example:"en"`
+	TargetPages      int               `json:"target_pages" example:"1"`
 	SelectedBullets  []string          `json:"selected_bullets,omitempty"`
 	GeneratedContent *ResumeContentDTO `json:"generated_content,omitempty"`
 	PDFURL           string            `json:"pdf_url,omitempty" example:"https://storage.../resume.pdf"`
@@ -459,6 +460,7 @@ type ResumeListItem struct {
 	CompanyName    string    `json:"company_name" example:"Awesome Corp"`
 	JobURL         *string   `json:"job_url,omitempty" example:"https://linkedin.com/jobs/..."`
 	TargetLanguage string    `json:"target_language" example:"en"`
+	TargetPages    int       `json:"target_pages" example:"1"`
 	Score          *int      `json:"score,omitempty" example:"85"`
 	Status         string    `json:"status" example:"draft"`
 	CreatedAt      time.Time `json:"created_at" example:"2026-01-09T10:00:00Z"`
@@ -472,6 +474,7 @@ type CreateResumeRequest struct {
 	CompanyName    string `json:"company_name,omitempty" example:"Awesome Corp"`
 	JobURL         string `json:"job_url,omitempty" example:"https://linkedin.com/jobs/12345"`
 	TargetLanguage string `json:"target_language,omitempty" example:"en"`
+	TargetPages    int    `json:"target_pages,omitempty" example:"1"`
 }
 
 // TailorResumeRequest represents the request for tailoring a resume.
@@ -498,8 +501,9 @@ type TailorAnalysis struct {
 
 // UpdateResumeContentRequest represents the request for updating resume content.
 type UpdateResumeContentRequest struct {
-	Status string  `json:"status" example:"reviewed"`
-	Notes  *string `json:"notes,omitempty" example:"Made adjustments to summary"`
+	Status      string  `json:"status" example:"reviewed"`
+	Notes       *string `json:"notes,omitempty" example:"Made adjustments to summary"`
+	TargetPages *int    `json:"target_pages,omitempty" example:"2"`
 }
 
 // ListResumesResponse represents the paginated list of resumes.
