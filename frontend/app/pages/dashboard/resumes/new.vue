@@ -134,7 +134,7 @@
             name="targetLanguage"
           >
             <USelectMenu
-              :v-model="form.targetLanguage"
+              v-model="form.targetLanguage"
               :items="[
                 { label: 'English', value: 'en' },
                 { label: 'Portuguese', value: 'pt-br' },
@@ -144,10 +144,32 @@
               ]"
               :default-value="{ label: 'English', value: 'en' }"
               option-attribute="label"
-              value-attribute="value"
               class="w-full"
               :disabled="isParsing"
             />
+          </UFormField>
+        </div>
+
+        <!-- Target Page Count -->
+        <div class="grid gap-4 sm:grid-cols-2">
+          <UFormField
+            label="Target Resume Length (pages)"
+            name="targetPages"
+          >
+            <UInput
+              v-model.number="form.targetPages"
+              type="number"
+              :min="1"
+              :max="10"
+              placeholder="1"
+              icon="i-lucide-file-text"
+              :disabled="isParsing"
+            />
+            <template #hint>
+              <span class="text-xs text-zinc-500">
+                Enter the target number of pages (1-10). The AI will optimize content to fit.
+              </span>
+            </template>
           </UFormField>
         </div>
 
@@ -275,7 +297,8 @@ const form = reactive({
   description: '',
   companyName: '',
   jobTitle: '',
-  targetLanguage: 'en'
+  targetLanguage: { label: 'English', value: 'en' },
+  targetPages: 1
 })
 
 // Computed
@@ -412,7 +435,8 @@ async function generateResume() {
       job_title: form.jobTitle || undefined,
       company_name: form.companyName || undefined,
       job_url: form.jobUrl || undefined,
-      target_language: form.targetLanguage || 'en'
+      target_language: form.targetLanguage.value || 'en',
+      target_pages: form.targetPages || 1
     }
 
     const resume = await apiFetch<ResumeResponse>('/resumes', {

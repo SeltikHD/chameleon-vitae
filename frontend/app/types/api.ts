@@ -449,6 +449,7 @@ export interface ResumeResponse {
   job_url?: string
   job_description?: string
   target_language: string
+  target_pages: number
   selected_bullets?: string[]
   generated_content?: ResumeContentDTO | null
   pdf_url?: string
@@ -466,6 +467,7 @@ export interface ResumeListItem {
   company_name: string
   job_url?: string | null
   target_language: string
+  target_pages: number
   score?: number | null
   status: ResumeStatus
   created_at: string
@@ -479,6 +481,7 @@ export interface CreateResumeRequest {
   company_name?: string
   job_url?: string
   target_language?: string
+  target_pages?: number
 }
 
 /** Request body for tailoring a resume. */
@@ -500,6 +503,7 @@ export interface TailorResumeResponse {
 export interface UpdateResumeContentRequest {
   status: ResumeStatus
   notes?: string | null
+  target_pages?: number | null
 }
 
 /** Paginated list of resumes. */

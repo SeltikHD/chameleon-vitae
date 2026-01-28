@@ -537,6 +537,8 @@ function formatStatus(status: string): string {
           <span v-if="resume.updated_at !== resume.created_at"
             >Updated: {{ formattedUpdatedDate }}</span
           >
+          <span>Target: {{ resume.target_pages || 1 }} page{{ (resume.target_pages || 1) > 1 ? 's' : '' }}</span>
+          <span>Language: {{ resume.target_language || 'en' }}</span>
           <span>ID: {{ resume.id }}</span>
         </div>
       </div>
