@@ -426,6 +426,18 @@ export interface TailoredExperienceDTO {
   bullets: TailoredBulletDTO[]
 }
 
+/** Tailored project in generated content. */
+export interface TailoredProjectDTO {
+  project_id: string
+  name: string
+  description?: string | null
+  tech_stack: string[]
+  url?: string | null
+  start_date?: string | null
+  end_date?: string | null
+  bullets: TailoredBulletDTO[]
+}
+
 /** AI analysis of resume match. */
 export interface ResumeAnalysisDTO {
   matched_keywords: string[]
@@ -437,6 +449,7 @@ export interface ResumeAnalysisDTO {
 export interface ResumeContentDTO {
   summary: string
   experiences: TailoredExperienceDTO[]
+  projects?: TailoredProjectDTO[]
   skills: string[]
   analysis?: ResumeAnalysisDTO | null
 }
@@ -499,11 +512,21 @@ export interface TailorResumeResponse {
   analysis?: ResumeAnalysisDTO | null
 }
 
-/** Request body for updating resume status/content. */
+/** Request body for updating resume status (PATCH /resumes/{id}/content). */
 export interface UpdateResumeContentRequest {
   status: ResumeStatus
   notes?: string | null
   target_pages?: number | null
+}
+
+/** Request body for full resume update (PUT /resumes/{id}). */
+export interface UpdateResumeRequest {
+  job_description?: string | null
+  target_language?: string | null
+  target_pages?: number | null
+  notes?: string | null
+  generated_content?: ResumeContentDTO | null
+  status?: ResumeStatus | null
 }
 
 /** Paginated list of resumes. */

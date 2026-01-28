@@ -1,6 +1,11 @@
 <script setup lang="ts">
 import { apiFetch } from '~/composables/useApiFetch'
-import type { ResumeResponse, TailorResumeRequest, UpdateResumeContentRequest } from '~/types/api'
+import type {
+  ResumeResponse,
+  TailorResumeRequest,
+  UpdateResumeRequest,
+  ResumeContentDTO
+} from '~/types/api'
 
 definePageMeta({
   layout: 'dashboard'
@@ -17,18 +22,43 @@ const error = ref<string | null>(null)
 const isDownloading = ref(false)
 const isRegenerating = ref(false)
 const isRetailoring = ref(false)
-const isUpdatingStatus = ref(false)
+const isSaving = ref(false)
 const showDeleteModal = ref(false)
 const isDeleting = ref(false)
-const notes = ref('')
+const hasUnsavedChanges = ref(false)
+
+// Editor state
+const editedContent = ref<ResumeContentDTO | null>(null)
+const editedNotes = ref('')
+const editedTargetPages = ref(1)
+const editedTargetLanguage = ref({ label: 'English', value: 'en' })
+const editedJobDescription = ref('')
+
+// UI state
+const activeTab = ref('content')
+const showJsonEditor = ref(false)
+const jsonEditorContent = ref('')
+const pdfPreviewUrl = ref<string | null>(null)
+const isLoadingPreview = ref(false)
 
 const resumeId = computed(() => route.params.id as string)
+
+// Language options
+const languageOptions = [
+  { label: 'English', value: 'en' },
+  { label: 'Portuguese (Brazil)', value: 'pt-BR' },
+  { label: 'Spanish', value: 'es' },
+  { label: 'French', value: 'fr' },
+  { label: 'German', value: 'de' }
+]
 
 // Computed
 const statusColor = computed(() => {
   switch (resume.value?.status) {
     case 'draft':
       return 'warning'
+    case 'generated':
+      return 'info'
     case 'reviewed':
       return 'success'
     default:
@@ -58,10 +88,29 @@ const formattedUpdatedDate = computed(() => {
   })
 })
 
+const totalExperienceBullets = computed(() => {
+  if (!editedContent.value) return 0
+  return editedContent.value.experiences.reduce((sum, exp) => sum + exp.bullets.length, 0)
+})
+
+const totalProjectBullets = computed(() => {
+  if (!editedContent.value?.projects) return 0
+  return editedContent.value.projects.reduce((sum, proj) => sum + proj.bullets.length, 0)
+})
+
 // Lifecycle
 onMounted(async () => {
   await fetchResume()
 })
+
+// Watch for changes
+watch(
+  [editedContent, editedNotes, editedTargetPages, editedTargetLanguage, editedJobDescription],
+  () => {
+    hasUnsavedChanges.value = true
+  },
+  { deep: true }
+)
 
 // Methods
 async function fetchResume() {
@@ -71,12 +120,112 @@ async function fetchResume() {
   try {
     const response = await apiFetch<ResumeResponse>(`/resumes/${resumeId.value}`)
     resume.value = response
-    notes.value = response.notes || ''
+    initializeEditor(response)
+    hasUnsavedChanges.value = false
+    await loadPdfPreview()
   } catch (err) {
-    console.error('[ResumeDetail] Failed to fetch resume:', err)
+    console.error('[ResumeEditor] Failed to fetch resume:', err)
     error.value = err instanceof Error ? err.message : 'Failed to load resume'
   } finally {
     isLoading.value = false
+  }
+}
+
+function initializeEditor(res: ResumeResponse) {
+  editedNotes.value = res.notes || ''
+  editedTargetPages.value = res.target_pages || 1
+  editedJobDescription.value = res.job_description || ''
+
+  // Find matching language option
+  const langOption = languageOptions.find((l) => l.value === res.target_language)
+  editedTargetLanguage.value = langOption || { label: 'English', value: 'en' }
+
+  // Deep clone generated content for editing
+  if (res.generated_content) {
+    editedContent.value = structuredClone(res.generated_content)
+    jsonEditorContent.value = JSON.stringify(res.generated_content, null, 2)
+  } else {
+    editedContent.value = null
+    jsonEditorContent.value = ''
+  }
+}
+
+async function loadPdfPreview() {
+  if (!resume.value) return
+
+  isLoadingPreview.value = true
+  try {
+    const response = await apiFetch<Blob>(`/resumes/${resumeId.value}/pdf`, {
+      responseType: 'blob'
+    })
+    if (pdfPreviewUrl.value) {
+      globalThis.URL.revokeObjectURL(pdfPreviewUrl.value)
+    }
+    pdfPreviewUrl.value = globalThis.URL.createObjectURL(response)
+  } catch (err) {
+    console.error('[ResumeEditor] Failed to load PDF preview:', err)
+  } finally {
+    isLoadingPreview.value = false
+  }
+}
+
+async function saveChanges() {
+  if (!resume.value) return
+
+  isSaving.value = true
+  try {
+    // Parse JSON if in JSON editor mode
+    let contentToSave = editedContent.value
+    if (showJsonEditor.value && jsonEditorContent.value) {
+      try {
+        contentToSave = JSON.parse(jsonEditorContent.value)
+      } catch {
+        toast.add({
+          title: 'Invalid JSON',
+          description: 'Please fix the JSON syntax errors before saving.',
+          color: 'error',
+          icon: 'i-heroicons-exclamation-circle'
+        })
+        isSaving.value = false
+        return
+      }
+    }
+
+    const request: UpdateResumeRequest = {
+      job_description: editedJobDescription.value,
+      target_language: editedTargetLanguage.value.value,
+      target_pages: editedTargetPages.value,
+      notes: editedNotes.value || null,
+      generated_content: contentToSave
+    }
+
+    const updated = await apiFetch<ResumeResponse>(`/resumes/${resumeId.value}`, {
+      method: 'PUT',
+      body: request
+    })
+
+    resume.value = updated
+    initializeEditor(updated)
+    hasUnsavedChanges.value = false
+
+    toast.add({
+      title: 'Changes Saved',
+      description: 'Your resume has been updated successfully.',
+      color: 'success',
+      icon: 'i-heroicons-check-circle'
+    })
+
+    await loadPdfPreview()
+  } catch (err) {
+    console.error('[ResumeEditor] Failed to save:', err)
+    toast.add({
+      title: 'Save Failed',
+      description: 'Could not save changes. Please try again.',
+      color: 'error',
+      icon: 'i-heroicons-exclamation-circle'
+    })
+  } finally {
+    isSaving.value = false
   }
 }
 
@@ -95,6 +244,8 @@ async function retailorResume() {
     })
 
     resume.value = updated
+    initializeEditor(updated)
+    hasUnsavedChanges.value = false
 
     toast.add({
       title: 'Resume Re-tailored',
@@ -102,8 +253,10 @@ async function retailorResume() {
       color: 'success',
       icon: 'i-heroicons-sparkles'
     })
+
+    await loadPdfPreview()
   } catch (err) {
-    console.error('[ResumeDetail] Failed to retailor:', err)
+    console.error('[ResumeEditor] Failed to retailor:', err)
     toast.add({
       title: 'Tailoring Failed',
       description: 'Could not regenerate the resume. Please try again.',
@@ -115,39 +268,41 @@ async function retailorResume() {
   }
 }
 
-async function updateStatus(newStatus: 'reviewed') {
+async function regeneratePDF() {
   if (!resume.value) return
 
-  isUpdatingStatus.value = true
-  try {
-    const request: UpdateResumeContentRequest = {
-      status: newStatus,
-      notes: notes.value || undefined
-    }
+  // Save changes first if there are any
+  if (hasUnsavedChanges.value) {
+    await saveChanges()
+  }
 
-    const updated = await apiFetch<ResumeResponse>(`/resumes/${resumeId.value}/content`, {
-      method: 'PATCH',
-      body: request
+  isRegenerating.value = true
+  try {
+    const response = await apiFetch<Blob>(`/resumes/${resumeId.value}/pdf?force_regenerate=true`, {
+      responseType: 'blob'
     })
 
-    resume.value = updated
+    if (pdfPreviewUrl.value) {
+      globalThis.URL.revokeObjectURL(pdfPreviewUrl.value)
+    }
+    pdfPreviewUrl.value = globalThis.URL.createObjectURL(response)
 
     toast.add({
-      title: 'Status Updated',
-      description: `Resume marked as ${newStatus}.`,
+      title: 'PDF Regenerated',
+      description: 'A fresh PDF has been generated with the ruthless page enforcement.',
       color: 'success',
-      icon: 'i-heroicons-check-circle'
+      icon: 'i-heroicons-arrow-path'
     })
   } catch (err) {
-    console.error('[ResumeDetail] Failed to update status:', err)
+    console.error('[ResumeEditor] Failed to regenerate PDF:', err)
     toast.add({
-      title: 'Update Failed',
-      description: 'Could not update the resume status.',
+      title: 'Regeneration Failed',
+      description: 'Could not regenerate PDF. Please try again.',
       color: 'error',
       icon: 'i-heroicons-exclamation-circle'
     })
   } finally {
-    isUpdatingStatus.value = false
+    isRegenerating.value = false
   }
 }
 
@@ -156,17 +311,14 @@ async function downloadPDF() {
 
   isDownloading.value = true
   try {
-    // Fetch PDF - the endpoint returns a blob
     const response = await apiFetch<Blob>(`/resumes/${resumeId.value}/pdf`, {
       responseType: 'blob'
     })
 
-    // Create download link
     const url = globalThis.URL.createObjectURL(response)
     const link = document.createElement('a')
     link.href = url
 
-    // Generate filename
     const jobTitle = resume.value.job_title || 'resume'
     const company = resume.value.company_name || ''
     const filename = company
@@ -186,7 +338,7 @@ async function downloadPDF() {
       icon: 'i-heroicons-arrow-down-tray'
     })
   } catch (err) {
-    console.error('[ResumeDetail] Failed to download PDF:', err)
+    console.error('[ResumeEditor] Failed to download PDF:', err)
     toast.add({
       title: 'Download Failed',
       description: 'Could not generate PDF. Please try again.',
@@ -195,53 +347,6 @@ async function downloadPDF() {
     })
   } finally {
     isDownloading.value = false
-  }
-}
-
-async function regeneratePDF() {
-  if (!resume.value) return
-
-  isRegenerating.value = true
-  try {
-    // Force regenerate PDF by ignoring cache.
-    const response = await apiFetch<Blob>(`/resumes/${resumeId.value}/pdf?force_regenerate=true`, {
-      responseType: 'blob'
-    })
-
-    // Create download link.
-    const url = globalThis.URL.createObjectURL(response)
-    const link = document.createElement('a')
-    link.href = url
-
-    // Generate filename.
-    const jobTitle = resume.value.job_title || 'resume'
-    const company = resume.value.company_name || ''
-    const filename = company
-      ? `${jobTitle.replaceAll(/\s+/g, '-')}_${company.replaceAll(/\s+/g, '-')}.pdf`
-      : `${jobTitle.replaceAll(/\s+/g, '-')}.pdf`
-
-    link.download = filename
-    document.body.appendChild(link)
-    link.click()
-    link.remove()
-    globalThis.URL.revokeObjectURL(url)
-
-    toast.add({
-      title: 'PDF Regenerated',
-      description: 'A fresh PDF has been generated and downloaded.',
-      color: 'success',
-      icon: 'i-heroicons-arrow-path'
-    })
-  } catch (err) {
-    console.error('[ResumeDetail] Failed to regenerate PDF:', err)
-    toast.add({
-      title: 'Regeneration Failed',
-      description: 'Could not regenerate PDF. Please try again.',
-      color: 'error',
-      icon: 'i-heroicons-exclamation-circle'
-    })
-  } finally {
-    isRegenerating.value = false
   }
 }
 
@@ -263,7 +368,7 @@ async function deleteResume() {
 
     await router.push('/dashboard/resumes')
   } catch (err) {
-    console.error('[ResumeDetail] Failed to delete resume:', err)
+    console.error('[ResumeEditor] Failed to delete resume:', err)
     toast.add({
       title: 'Delete Failed',
       description: 'Could not delete the resume. Please try again.',
@@ -276,13 +381,84 @@ async function deleteResume() {
   }
 }
 
+// Bullet editing functions
+function updateBulletContent(
+  type: 'experience' | 'project',
+  parentIndex: number,
+  bulletIndex: number,
+  newContent: string
+) {
+  if (!editedContent.value) return
+
+  if (type === 'experience') {
+    const experience = editedContent.value.experiences?.[parentIndex]
+    if (experience && experience.bullets?.[bulletIndex]) {
+      experience.bullets[bulletIndex].tailored_content = newContent
+    }
+  } else if (editedContent.value.projects) {
+    const project = editedContent.value.projects?.[parentIndex]
+    if (project && project.bullets?.[bulletIndex]) {
+      project.bullets[bulletIndex].tailored_content = newContent
+    }
+  }
+}
+
+function removeBullet(type: 'experience' | 'project', parentIndex: number, bulletIndex: number) {
+  if (!editedContent.value) return
+
+  if (type === 'experience') {
+    const experience = editedContent.value.experiences[parentIndex]
+    if (experience && experience.bullets) {
+      experience.bullets.splice(bulletIndex, 1)
+    }
+  } else if (editedContent.value.projects && editedContent.value.projects[parentIndex]) {
+    editedContent.value.projects[parentIndex].bullets.splice(bulletIndex, 1)
+  }
+}
+
+function removeExperience(index: number) {
+  if (!editedContent.value) return
+  editedContent.value.experiences.splice(index, 1)
+}
+
+function removeProject(index: number) {
+  if (!editedContent.value?.projects) return
+  editedContent.value.projects.splice(index, 1)
+}
+
+function toggleJsonEditor() {
+  if (showJsonEditor.value) {
+    try {
+      editedContent.value = JSON.parse(jsonEditorContent.value)
+      showJsonEditor.value = false
+    } catch {
+      toast.add({
+        title: 'Invalid JSON',
+        description: 'Please fix the JSON syntax errors before switching views.',
+        color: 'error',
+        icon: 'i-heroicons-exclamation-circle'
+      })
+    }
+  } else {
+    jsonEditorContent.value = JSON.stringify(editedContent.value, null, 2)
+    showJsonEditor.value = true
+  }
+}
+
 function formatStatus(status: string): string {
   return status.charAt(0).toUpperCase() + status.slice(1)
 }
+
+// Cleanup on unmount
+onUnmounted(() => {
+  if (pdfPreviewUrl.value) {
+    globalThis.URL.revokeObjectURL(pdfPreviewUrl.value)
+  }
+})
 </script>
 
 <template>
-  <div class="min-h-screen p-6 lg:p-8">
+  <div class="min-h-screen p-4 lg:p-6">
     <!-- Loading State -->
     <div
       v-if="isLoading"
@@ -326,15 +502,14 @@ function formatStatus(status: string): string {
       </div>
     </div>
 
-    <!-- Resume Content -->
+    <!-- Resume Editor -->
     <div
       v-else-if="resume"
-      class="max-w-6xl mx-auto"
+      class="max-w-full mx-auto"
     >
       <!-- Header -->
-      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-8">
+      <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 mb-6">
         <div class="flex items-start gap-4">
-          <!-- Back Button -->
           <UButton
             variant="ghost"
             color="neutral"
@@ -342,12 +517,28 @@ function formatStatus(status: string): string {
             icon="i-heroicons-arrow-left"
             to="/dashboard/resumes"
           />
-
           <div>
-            <h1 class="text-2xl font-bold text-zinc-100">
-              {{ resume.job_title || 'Untitled Resume' }}
-            </h1>
-            <div class="flex flex-wrap items-center gap-3 mt-2 text-sm text-zinc-400">
+            <div class="flex items-center gap-3">
+              <h1 class="text-xl font-bold text-zinc-100">
+                {{ resume.job_title || 'Untitled Resume' }}
+              </h1>
+              <UBadge
+                :color="statusColor"
+                variant="subtle"
+                size="sm"
+              >
+                {{ formatStatus(resume.status) }}
+              </UBadge>
+              <UBadge
+                v-if="hasUnsavedChanges"
+                color="warning"
+                variant="subtle"
+                size="sm"
+              >
+                Unsaved Changes
+              </UBadge>
+            </div>
+            <div class="flex flex-wrap items-center gap-3 mt-1 text-sm text-zinc-400">
               <span
                 v-if="resume.company_name"
                 class="flex items-center gap-1"
@@ -365,13 +556,6 @@ function formatStatus(status: string): string {
                 />
                 {{ formattedDate }}
               </span>
-              <UBadge
-                :color="statusColor"
-                variant="subtle"
-                size="sm"
-              >
-                {{ formatStatus(resume.status) }}
-              </UBadge>
             </div>
           </div>
         </div>
@@ -379,46 +563,45 @@ function formatStatus(status: string): string {
         <!-- Actions -->
         <div class="flex items-center gap-2 flex-wrap">
           <UButton
-            variant="soft"
+            variant="solid"
             color="primary"
             size="sm"
-            icon="i-heroicons-sparkles"
-            :loading="isRetailoring"
-            @click="retailorResume"
+            icon="i-heroicons-check"
+            :loading="isSaving"
+            :disabled="!hasUnsavedChanges"
+            @click="saveChanges"
           >
-            Re-tailor
+            Save Changes
           </UButton>
           <UButton
             variant="soft"
             color="primary"
-            size="sm"
-            icon="i-heroicons-arrow-down-tray"
-            :loading="isDownloading"
-            @click="downloadPDF"
-          >
-            Download PDF
-          </UButton>
-          <UButton
-            variant="ghost"
-            color="neutral"
             size="sm"
             icon="i-heroicons-arrow-path"
             :loading="isRegenerating"
-            title="Force regenerate PDF (ignoring cache)"
             @click="regeneratePDF"
           >
             Regenerate PDF
           </UButton>
           <UButton
-            v-if="resume.status !== 'reviewed'"
+            variant="soft"
+            color="secondary"
+            size="sm"
+            icon="i-heroicons-sparkles"
+            :loading="isRetailoring"
+            @click="retailorResume"
+          >
+            Re-tailor with AI
+          </UButton>
+          <UButton
             variant="ghost"
             color="neutral"
             size="sm"
-            icon="i-heroicons-check"
-            :loading="isUpdatingStatus"
-            @click="updateStatus('reviewed')"
+            icon="i-heroicons-arrow-down-tray"
+            :loading="isDownloading"
+            @click="downloadPDF"
           >
-            Mark Reviewed
+            Download
           </UButton>
           <UButton
             variant="ghost"
@@ -431,114 +614,376 @@ function formatStatus(status: string): string {
       </div>
 
       <!-- Main Content Grid -->
-      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <!-- Left: Job Description -->
-        <div class="bg-zinc-900 rounded-xl border border-zinc-800 p-6">
-          <div class="flex items-center gap-2 mb-4">
-            <UIcon
-              name="i-heroicons-briefcase"
-              class="w-5 h-5 text-emerald-400"
-            />
-            <h2 class="text-lg font-semibold text-zinc-100">Job Description</h2>
+      <div class="grid grid-cols-1 xl:grid-cols-2 gap-4">
+        <!-- Left Panel: Editor -->
+        <div class="space-y-4">
+          <!-- Settings Card -->
+          <div class="bg-zinc-900 rounded-xl border border-zinc-800 p-4">
+            <h3 class="text-sm font-semibold text-zinc-100 mb-3 flex items-center gap-2">
+              <UIcon
+                name="i-heroicons-cog-6-tooth"
+                class="w-4 h-4 text-emerald-400"
+              />
+              Resume Settings
+            </h3>
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <!-- Target Language -->
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Target Language</label>
+                <USelectMenu
+                  :v-model="editedTargetLanguage"
+                  :items="languageOptions"
+                  value-key="value"
+                  option-label="label"
+                  placeholder="Select language"
+                  class="w-full"
+                />
+              </div>
+              <!-- Target Pages -->
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Target Pages</label>
+                <UInput
+                  v-model.number="editedTargetPages"
+                  type="number"
+                  :min="1"
+                  :max="3"
+                  placeholder="1"
+                  class="w-full"
+                />
+              </div>
+              <!-- Stats -->
+              <div>
+                <label class="block text-xs text-zinc-400 mb-1">Content Stats</label>
+                <div class="flex gap-4 text-sm">
+                  <span class="text-zinc-300">
+                    <span class="text-emerald-400">{{ totalExperienceBullets }}</span> exp bullets
+                  </span>
+                  <span class="text-zinc-300">
+                    <span class="text-violet-400">{{ totalProjectBullets }}</span> proj bullets
+                  </span>
+                </div>
+              </div>
+            </div>
           </div>
-          <div class="prose prose-invert prose-sm max-w-none">
-            <pre
-              class="whitespace-pre-wrap text-zinc-300 text-sm leading-relaxed font-mono bg-zinc-950 p-4 rounded-lg overflow-auto max-h-125"
-              >{{ resume.job_description || 'No job description available.' }}</pre
-            >
+
+          <!-- Tabs -->
+          <div class="bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden">
+            <div class="flex border-b border-zinc-800">
+              <button
+                :class="[
+                  'px-4 py-2 text-sm font-medium transition-colors',
+                  activeTab === 'content'
+                    ? 'text-emerald-400 border-b-2 border-emerald-400 bg-zinc-800/50'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                ]"
+                @click="activeTab = 'content'"
+              >
+                Content Editor
+              </button>
+              <button
+                :class="[
+                  'px-4 py-2 text-sm font-medium transition-colors',
+                  activeTab === 'job'
+                    ? 'text-emerald-400 border-b-2 border-emerald-400 bg-zinc-800/50'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                ]"
+                @click="activeTab = 'job'"
+              >
+                Job Description
+              </button>
+              <button
+                :class="[
+                  'px-4 py-2 text-sm font-medium transition-colors',
+                  activeTab === 'notes'
+                    ? 'text-emerald-400 border-b-2 border-emerald-400 bg-zinc-800/50'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                ]"
+                @click="activeTab = 'notes'"
+              >
+                Notes
+              </button>
+            </div>
+
+            <div class="p-4">
+              <!-- Content Editor Tab -->
+              <div
+                v-if="activeTab === 'content'"
+                class="space-y-4"
+              >
+                <!-- JSON/Visual Toggle -->
+                <div class="flex justify-end">
+                  <UButton
+                    variant="ghost"
+                    color="neutral"
+                    size="xs"
+                    :icon="showJsonEditor ? 'i-heroicons-eye' : 'i-heroicons-code-bracket'"
+                    @click="toggleJsonEditor"
+                  >
+                    {{ showJsonEditor ? 'Visual Editor' : 'JSON Editor' }}
+                  </UButton>
+                </div>
+
+                <!-- JSON Editor -->
+                <div v-if="showJsonEditor">
+                  <UTextarea
+                    v-model="jsonEditorContent"
+                    :rows="25"
+                    class="font-mono text-xs"
+                    placeholder="Paste or edit JSON here..."
+                  />
+                </div>
+
+                <!-- Visual Editor -->
+                <div
+                  v-else-if="editedContent"
+                  class="space-y-6 max-h-140 overflow-y-auto pr-2"
+                >
+                  <!-- Summary -->
+                  <div>
+                    <label class="block text-xs text-zinc-400 mb-1">Professional Summary</label>
+                    <UTextarea
+                      v-model="editedContent.summary"
+                      :rows="3"
+                      placeholder="Professional summary..."
+                    />
+                  </div>
+
+                  <!-- Experiences -->
+                  <div>
+                    <label class="block text-xs text-zinc-400 mb-2">
+                      Experiences ({{ editedContent.experiences.length }})
+                    </label>
+                    <div class="space-y-3">
+                      <div
+                        v-for="(exp, expIndex) in editedContent.experiences"
+                        :key="exp.experience_id"
+                        class="bg-zinc-800/50 rounded-lg p-3"
+                      >
+                        <div class="flex justify-between items-start mb-2">
+                          <div>
+                            <h4 class="font-medium text-zinc-100 text-sm">{{ exp.title }}</h4>
+                            <p class="text-xs text-zinc-400">{{ exp.organization }}</p>
+                          </div>
+                          <UButton
+                            variant="ghost"
+                            color="error"
+                            size="xs"
+                            icon="i-heroicons-x-mark"
+                            @click="removeExperience(expIndex)"
+                          />
+                        </div>
+                        <div class="space-y-2">
+                          <div
+                            v-for="(bullet, bulletIndex) in exp.bullets"
+                            :key="bullet.bullet_id"
+                            class="flex gap-2"
+                          >
+                            <UInput
+                              :model-value="bullet.tailored_content || bullet.original_content"
+                              class="flex-1 text-xs"
+                              @update:model-value="
+                                (val: string) =>
+                                  updateBulletContent('experience', expIndex, bulletIndex, val)
+                              "
+                            />
+                            <UButton
+                              variant="ghost"
+                              color="neutral"
+                              size="xs"
+                              icon="i-heroicons-trash"
+                              @click="removeBullet('experience', expIndex, bulletIndex)"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Projects -->
+                  <div v-if="editedContent.projects && editedContent.projects.length > 0">
+                    <label class="block text-xs text-zinc-400 mb-2">
+                      Projects ({{ editedContent.projects.length }})
+                    </label>
+                    <div class="space-y-3">
+                      <div
+                        v-for="(proj, projIndex) in editedContent.projects"
+                        :key="proj.project_id"
+                        class="bg-zinc-800/50 rounded-lg p-3"
+                      >
+                        <div class="flex justify-between items-start mb-2">
+                          <div>
+                            <h4 class="font-medium text-zinc-100 text-sm">{{ proj.name }}</h4>
+                            <p class="text-xs text-zinc-400">
+                              {{ proj.tech_stack?.join(', ') || 'No tech stack' }}
+                            </p>
+                          </div>
+                          <UButton
+                            variant="ghost"
+                            color="error"
+                            size="xs"
+                            icon="i-heroicons-x-mark"
+                            @click="removeProject(projIndex)"
+                          />
+                        </div>
+                        <div class="space-y-2">
+                          <div
+                            v-for="(bullet, bulletIndex) in proj.bullets"
+                            :key="bullet.bullet_id"
+                            class="flex gap-2"
+                          >
+                            <UInput
+                              :model-value="bullet.tailored_content || bullet.original_content"
+                              class="flex-1 text-xs"
+                              @update:model-value="
+                                (val: string) =>
+                                  updateBulletContent('project', projIndex, bulletIndex, val)
+                              "
+                            />
+                            <UButton
+                              variant="ghost"
+                              color="neutral"
+                              size="xs"
+                              icon="i-heroicons-trash"
+                              @click="removeBullet('project', projIndex, bulletIndex)"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Skills -->
+                  <div>
+                    <label class="block text-xs text-zinc-400 mb-1">
+                      Skills ({{ editedContent.skills?.length || 0 }})
+                    </label>
+                    <div class="flex flex-wrap gap-1">
+                      <UBadge
+                        v-for="skill in editedContent.skills"
+                        :key="skill"
+                        variant="subtle"
+                        color="neutral"
+                        size="sm"
+                      >
+                        {{ skill }}
+                      </UBadge>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- No Content -->
+                <div
+                  v-else
+                  class="text-center py-8"
+                >
+                  <UIcon
+                    name="i-heroicons-document"
+                    class="w-12 h-12 text-zinc-600 mx-auto mb-4"
+                  />
+                  <p class="text-zinc-400 mb-4">No generated content yet.</p>
+                  <UButton
+                    variant="soft"
+                    color="primary"
+                    size="sm"
+                    icon="i-heroicons-sparkles"
+                    :loading="isRetailoring"
+                    @click="retailorResume"
+                  >
+                    Generate Content
+                  </UButton>
+                </div>
+              </div>
+
+              <!-- Job Description Tab -->
+              <div v-if="activeTab === 'job'">
+                <UTextarea
+                  v-model="editedJobDescription"
+                  :rows="20"
+                  placeholder="Paste the job description here..."
+                  class="font-mono text-sm"
+                />
+              </div>
+
+              <!-- Notes Tab -->
+              <div v-if="activeTab === 'notes'">
+                <UTextarea
+                  v-model="editedNotes"
+                  :rows="10"
+                  placeholder="Add notes about this resume..."
+                />
+                <p class="mt-2 text-xs text-zinc-500">
+                  Use notes to track your application status, interview feedback, etc.
+                </p>
+              </div>
+            </div>
           </div>
-          <div
-            v-if="resume.job_url"
-            class="mt-4 pt-4 border-t border-zinc-800"
-          >
-            <a
-              :href="resume.job_url"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="text-sm text-emerald-400 hover:text-emerald-300 flex items-center gap-1"
+        </div>
+
+        <!-- Right Panel: PDF Preview -->
+        <div class="bg-zinc-900 rounded-xl border border-zinc-800 overflow-hidden flex flex-col">
+          <div class="flex items-center justify-between p-3 border-b border-zinc-800">
+            <h3 class="text-sm font-semibold text-zinc-100 flex items-center gap-2">
+              <UIcon
+                name="i-heroicons-document"
+                class="w-4 h-4 text-emerald-400"
+              />
+              PDF Preview
+            </h3>
+            <div class="text-xs text-zinc-400">
+              Target: {{ editedTargetPages }} page{{ editedTargetPages > 1 ? 's' : '' }}
+            </div>
+          </div>
+          <div class="flex-1 bg-zinc-950 min-h-150">
+            <div
+              v-if="isLoadingPreview"
+              class="flex items-center justify-center h-full"
             >
               <UIcon
-                name="i-heroicons-link"
-                class="w-4 h-4"
+                name="i-heroicons-arrow-path"
+                class="w-8 h-8 text-zinc-500 animate-spin"
               />
-              View Original Posting
-            </a>
-          </div>
-        </div>
-
-        <!-- Right: Generated Content -->
-        <div class="bg-zinc-900 rounded-xl border border-zinc-800 p-6">
-          <div class="flex items-center gap-2 mb-4">
-            <UIcon
-              name="i-heroicons-document-text"
-              class="w-5 h-5 text-emerald-400"
+            </div>
+            <iframe
+              v-else-if="pdfPreviewUrl"
+              :src="pdfPreviewUrl"
+              class="w-full h-150 border-0"
+              title="PDF Preview"
             />
-            <h2 class="text-lg font-semibold text-zinc-100">Generated Resume</h2>
-          </div>
-
-          <!-- Generated Content Display -->
-          <div
-            v-if="resume.generated_content"
-            class="prose prose-invert prose-sm max-w-none"
-          >
-            <pre
-              class="whitespace-pre-wrap text-zinc-300 text-sm leading-relaxed font-mono bg-zinc-950 p-4 rounded-lg overflow-auto max-h-125"
-              >{{ resume.generated_content }}</pre
+            <div
+              v-else
+              class="flex items-center justify-center h-full"
             >
-          </div>
-          <div
-            v-else
-            class="text-center py-8"
-          >
-            <UIcon
-              name="i-heroicons-document"
-              class="w-12 h-12 text-zinc-600 mx-auto mb-4"
-            />
-            <p class="text-zinc-400">No content generated yet.</p>
-            <UButton
-              variant="soft"
-              color="primary"
-              size="sm"
-              icon="i-heroicons-sparkles"
-              class="mt-4"
-              :loading="isRetailoring"
-              @click="retailorResume"
-            >
-              Generate Content
-            </UButton>
+              <div class="text-center">
+                <UIcon
+                  name="i-heroicons-document"
+                  class="w-12 h-12 text-zinc-700 mx-auto mb-2"
+                />
+                <p class="text-zinc-500 text-sm">No preview available</p>
+                <UButton
+                  variant="soft"
+                  color="primary"
+                  size="xs"
+                  class="mt-2"
+                  @click="loadPdfPreview"
+                >
+                  Load Preview
+                </UButton>
+              </div>
+            </div>
           </div>
         </div>
-      </div>
-
-      <!-- Notes Section -->
-      <div class="mt-6 bg-zinc-900 rounded-xl border border-zinc-800 p-6">
-        <div class="flex items-center gap-2 mb-4">
-          <UIcon
-            name="i-heroicons-pencil-square"
-            class="w-5 h-5 text-emerald-400"
-          />
-          <h2 class="text-lg font-semibold text-zinc-100">Notes</h2>
-        </div>
-        <UTextarea
-          v-model="notes"
-          :rows="3"
-          placeholder="Add notes about this resume..."
-          class="w-full"
-        />
-        <p class="mt-2 text-xs text-zinc-500">Notes are saved when you update the resume status.</p>
       </div>
 
       <!-- Metadata Footer -->
       <div
-        class="mt-6 p-4 bg-zinc-900/50 rounded-xl border border-zinc-800/50 text-sm text-zinc-500"
+        class="mt-4 p-3 bg-zinc-900/50 rounded-xl border border-zinc-800/50 text-xs text-zinc-500"
       >
-        <div class="flex flex-wrap gap-6">
+        <div class="flex flex-wrap gap-4">
           <span>Created: {{ formattedDate }}</span>
           <span v-if="resume.updated_at !== resume.created_at"
             >Updated: {{ formattedUpdatedDate }}</span
           >
-          <span>Target: {{ resume.target_pages || 1 }} page{{ (resume.target_pages || 1) > 1 ? 's' : '' }}</span>
-          <span>Language: {{ resume.target_language || 'en' }}</span>
+          <span>Score: {{ resume.score || 0 }}%</span>
           <span>ID: {{ resume.id }}</span>
         </div>
       </div>
