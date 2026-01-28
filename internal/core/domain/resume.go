@@ -12,6 +12,7 @@ type Resume struct {
 	CompanyName      *string        `json:"company_name,omitempty"`
 	JobURL           *string        `json:"job_url,omitempty"`
 	TargetLanguage   string         `json:"target_language"`
+	TargetPages      int            `json:"target_pages"`
 	SelectedBullets  []string       `json:"selected_bullets"`
 	GeneratedContent *ResumeContent `json:"generated_content,omitempty"`
 	PDFURL           *string        `json:"pdf_url,omitempty"`
@@ -26,6 +27,7 @@ type Resume struct {
 type ResumeContent struct {
 	Summary     string               `json:"summary"`
 	Experiences []TailoredExperience `json:"experiences"`
+	Projects    []TailoredProject    `json:"projects,omitempty"`
 	Skills      []string             `json:"skills"`
 	Analysis    *ResumeAnalysis      `json:"analysis,omitempty"`
 }
@@ -39,6 +41,19 @@ type TailoredExperience struct {
 	EndDate      *string          `json:"end_date,omitempty"`
 	IsCurrent    bool             `json:"is_current"`
 	Bullets      []TailoredBullet `json:"bullets"`
+}
+
+// TailoredProject represents a project entry tailored for a specific job.
+// Projects are "second-class citizens" - optional fillers with stricter thresholds.
+type TailoredProject struct {
+	ProjectID   string           `json:"project_id"`
+	Name        string           `json:"name"`
+	Description *string          `json:"description,omitempty"`
+	TechStack   []string         `json:"tech_stack"`
+	URL         *string          `json:"url,omitempty"`
+	StartDate   *string          `json:"start_date,omitempty"`
+	EndDate     *string          `json:"end_date,omitempty"`
+	Bullets     []TailoredBullet `json:"bullets"`
 }
 
 // TailoredBullet represents a bullet point that has been tailored for a specific job.
@@ -70,6 +85,7 @@ func NewResume(userID, jobDescription string) (*Resume, error) {
 		UserID:          userID,
 		JobDescription:  jobDescription,
 		TargetLanguage:  "en",
+		TargetPages:     1, // Default to 1 page resume
 		SelectedBullets: make([]string, 0),
 		Score:           score,
 		Status:          ResumeStatusDraft,
@@ -94,11 +110,30 @@ func (r *Resume) Validate() error {
 		v.AddFieldError("status", "invalid resume status")
 	}
 
-	if r.TargetLanguage != "en" && r.TargetLanguage != "pt-br" {
-		v.AddFieldError("target_language", "must be 'en' or 'pt-br'")
+	// Validate target language - allow common language codes.
+	validLanguages := map[string]bool{
+		"en": true, "pt-br": true, "es": true, "fr": true, "de": true,
+		"it": true, "nl": true, "pl": true, "ru": true, "zh": true, "ja": true, "ko": true,
+	}
+	if !validLanguages[r.TargetLanguage] {
+		v.AddFieldError("target_language", "unsupported language code")
+	}
+
+	if r.TargetPages < 1 || r.TargetPages > 10 {
+		v.AddFieldError("target_pages", "must be between 1 and 10")
 	}
 
 	return v.ToError()
+}
+
+// SetTargetPages sets the desired page count for the resume.
+func (r *Resume) SetTargetPages(pages int) error {
+	if pages < 1 || pages > 10 {
+		return ErrInvalidTargetPages
+	}
+	r.TargetPages = pages
+	r.UpdatedAt = time.Now().UTC()
+	return nil
 }
 
 // SetJobDetails sets the job-related metadata.

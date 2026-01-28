@@ -43,6 +43,8 @@ var (
 	ErrInvalidStatusTransition = errors.New("invalid status transition")
 	ErrNoBulletsAvailable      = errors.New("no bullets available for resume generation")
 	ErrResumeNotReady          = errors.New("resume is not ready for PDF generation")
+	ErrInvalidTargetPages      = errors.New("target pages must be 1 or 2")
+	ErrPageLimitExceeded       = errors.New("unable to fit content within target page limit")
 
 	// Validation errors.
 	ErrValidation          = errors.New("validation error")

@@ -5,39 +5,22 @@ package domain
 import "time"
 
 // ExperienceType represents the type of professional experience.
+// NOTE: Projects (side_project, open_source, hackathon, academic) are now
+// handled by the separate Project entity, NOT as ExperienceTypes.
 type ExperienceType string
 
 // Experience type constants.
+// Only work-related types belong here. Projects have their own entity.
 const (
-	ExperienceTypeWork              ExperienceType = "work"
-	ExperienceTypeEducation         ExperienceType = "education"
-	ExperienceTypeCertification     ExperienceType = "certification"
-	ExperienceTypeProject           ExperienceType = "project"
-	ExperienceTypeFreelance         ExperienceType = "freelance"
-	ExperienceTypeVolunteer         ExperienceType = "volunteer"
-	ExperienceTypeOpenSource        ExperienceType = "open_source"
-	ExperienceTypeHackathon         ExperienceType = "hackathon"
-	ExperienceTypeSideProject       ExperienceType = "side_project"
-	ExperienceTypeEventOrganization ExperienceType = "event_organization"
-	ExperienceTypePublication       ExperienceType = "publication"
-	ExperienceTypeAward             ExperienceType = "award"
+	ExperienceTypeWork      ExperienceType = "work"
+	ExperienceTypeFreelance ExperienceType = "freelance"
 )
 
 // ValidExperienceTypes returns all valid experience types.
 func ValidExperienceTypes() []ExperienceType {
 	return []ExperienceType{
 		ExperienceTypeWork,
-		ExperienceTypeEducation,
-		ExperienceTypeCertification,
-		ExperienceTypeProject,
 		ExperienceTypeFreelance,
-		ExperienceTypeVolunteer,
-		ExperienceTypeOpenSource,
-		ExperienceTypeHackathon,
-		ExperienceTypeSideProject,
-		ExperienceTypeEventOrganization,
-		ExperienceTypePublication,
-		ExperienceTypeAward,
 	}
 }
 
