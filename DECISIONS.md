@@ -373,13 +373,13 @@ Chameleon Vitae needs to parse job descriptions from various job boards (LinkedI
 
 #### Alternatives Considered
 
-|Option|Pros|Cons|
-|--------|------|------|
-|**Custom Scraper (Playwright/Puppeteer)**|Full control, no dependencies|High maintenance, bot detection, expensive hosting|
-|**Browserless.io**|Managed headless browser|Expensive at scale ($0.01+ per page)|
-|**ScrapingBee/Bright Data**|Residential proxies, high success rate|Very expensive, complex pricing|
-|**Jina Reader API**|Free/cheap, LLM-optimized output, simple API|Third-party dependency, potential rate limits|
-|**Ask users to paste text**|Simple, no scraping|Poor UX, inconsistent formatting|
+| Option                                    | Pros                                         | Cons                                               |
+| ----------------------------------------- | -------------------------------------------- | -------------------------------------------------- |
+| **Custom Scraper (Playwright/Puppeteer)** | Full control, no dependencies                | High maintenance, bot detection, expensive hosting |
+| **Browserless.io**                        | Managed headless browser                     | Expensive at scale ($0.01+ per page)               |
+| **ScrapingBee/Bright Data**               | Residential proxies, high success rate       | Very expensive, complex pricing                    |
+| **Jina Reader API**                       | Free/cheap, LLM-optimized output, simple API | Third-party dependency, potential rate limits      |
+| **Ask users to paste text**               | Simple, no scraping                          | Poor UX, inconsistent formatting                   |
 
 ### Decision
 
@@ -452,12 +452,12 @@ We are looking for an experienced backend engineer...
 
 #### Mitigations
 
-|Risk|Mitigation|
-|------|------------|
-|Service outage|Implement fallback: ask user to paste job description manually|
-|Rate limits|Obtain API key for production; implement request queuing|
-|Privacy concerns|Only public job URLs are parsed; no user data sent|
-|Output quality|Validate and sanitize Markdown before LLM processing|
+| Risk             | Mitigation                                                     |
+| ---------------- | -------------------------------------------------------------- |
+| Service outage   | Implement fallback: ask user to paste job description manually |
+| Rate limits      | Obtain API key for production; implement request queuing       |
+| Privacy concerns | Only public job URLs are parsed; no user data sent             |
+| Output quality   | Validate and sanitize Markdown before LLM processing           |
 
 ### Implementation Notes
 
@@ -529,12 +529,12 @@ The frontend needs a cohesive, professional design system that:
 
 We evaluated several options:
 
-|Option|Pros|Cons|
-|------|----|----|
-|**Nuxt UI v4**|Official Nuxt module, 125+ components, Tailwind v4, free & open-source|Opinionated styling|
-|Vuetify 3|Material Design, extensive components|Heavy bundle, not Nuxt-native|
-|PrimeVue|Large component library|Not Tailwind-based|
-|Headless UI + custom|Maximum flexibility|Significant development effort|
+| Option               | Pros                                                                   | Cons                           |
+| -------------------- | ---------------------------------------------------------------------- | ------------------------------ |
+| **Nuxt UI v4**       | Official Nuxt module, 125+ components, Tailwind v4, free & open-source | Opinionated styling            |
+| Vuetify 3            | Material Design, extensive components                                  | Heavy bundle, not Nuxt-native  |
+| PrimeVue             | Large component library                                                | Not Tailwind-based             |
+| Headless UI + custom | Maximum flexibility                                                    | Significant development effort |
 
 **Nuxt UI v4** was chosen because it:
 
@@ -556,18 +556,18 @@ We evaluated several options:
 
 #### Color Palette
 
-|Role|Color Name|Hex Code|Tailwind Shade|Usage|
-|----|----------|--------|--------------|-----|
-|**Primary**|Emerald|`#10b981`|`emerald-500`|Buttons, links, primary actions, success states|
-|**Secondary**|Violet|`#8b5cf6`|`violet-500`|AI features, highlights, premium actions|
-|**Background**|Zinc|`#09090b`|`zinc-950`|Page background, modals|
-|**Surface**|Zinc|`#18181b`|`zinc-900`|Cards, sidebars, elevated surfaces|
-|**Text**|Zinc|`#f4f4f5`|`zinc-100`|Primary text, headings|
-|**Muted**|Zinc|`#a1a1aa`|`zinc-400`|Secondary text, placeholders, disabled states|
-|**Border**|Zinc|`#27272a`|`zinc-800`|Dividers, card borders|
-|**Error**|Red|`#ef4444`|`red-500`|Error states, destructive actions|
-|**Warning**|Amber|`#f59e0b`|`amber-500`|Warning states, caution|
-|**Info**|Sky|`#0ea5e9`|`sky-500`|Informational states|
+| Role           | Color Name | Hex Code  | Tailwind Shade | Usage                                           |
+| -------------- | ---------- | --------- | -------------- | ----------------------------------------------- |
+| **Primary**    | Emerald    | `#10b981` | `emerald-500`  | Buttons, links, primary actions, success states |
+| **Secondary**  | Violet     | `#8b5cf6` | `violet-500`   | AI features, highlights, premium actions        |
+| **Background** | Zinc       | `#09090b` | `zinc-950`     | Page background, modals                         |
+| **Surface**    | Zinc       | `#18181b` | `zinc-900`     | Cards, sidebars, elevated surfaces              |
+| **Text**       | Zinc       | `#f4f4f5` | `zinc-100`     | Primary text, headings                          |
+| **Muted**      | Zinc       | `#a1a1aa` | `zinc-400`     | Secondary text, placeholders, disabled states   |
+| **Border**     | Zinc       | `#27272a` | `zinc-800`     | Dividers, card borders                          |
+| **Error**      | Red        | `#ef4444` | `red-500`      | Error states, destructive actions               |
+| **Warning**    | Amber      | `#f59e0b` | `amber-500`    | Warning states, caution                         |
+| **Info**       | Sky        | `#0ea5e9` | `sky-500`      | Informational states                            |
 
 #### Visual Hierarchy
 
@@ -649,13 +649,13 @@ Additional theme customizations are applied via Tailwind's `@theme` directive:
 
 #### Button Variants
 
-|Variant|Color|Use Case|
-|-------|-----|--------|
-|`solid` (default)|`primary`|Primary actions (Submit, Save, Create)|
-|`solid`|`secondary`|AI-powered actions (Generate, Analyze)|
-|`outline`|`primary`|Secondary actions (Cancel, Back)|
-|`ghost`|`neutral`|Tertiary actions (Edit, View)|
-|`soft`|`error`|Destructive actions (Delete, Remove)|
+| Variant           | Color       | Use Case                               |
+| ----------------- | ----------- | -------------------------------------- |
+| `solid` (default) | `primary`   | Primary actions (Submit, Save, Create) |
+| `solid`           | `secondary` | AI-powered actions (Generate, Analyze) |
+| `outline`         | `primary`   | Secondary actions (Cancel, Back)       |
+| `ghost`           | `neutral`   | Tertiary actions (Edit, View)          |
+| `soft`            | `error`     | Destructive actions (Delete, Remove)   |
 
 #### Cards
 
@@ -835,6 +835,66 @@ CREATE TABLE project_bullets (
 
 ---
 
+## ADR-014: Dynamic Page Limit Enforcement
+
+**Date:** 2026-01-27  
+**Status:** Accepted
+
+### Decision
+
+Implement a "Feedback Loop" generation process where the PDF is generated, measured for page count, and if necessary, optimized via CSS reduction or AI content condensation to meet the user's target page count.
+
+### Context
+
+Users need control over resume length. A concise 1-page resume is often preferred for junior/mid roles or when applying to companies that value brevity, while a detailed 2-page resume may be appropriate for senior roles with extensive experience.
+
+The challenge is that content selection alone cannot guarantee page fit — font rendering, line breaks, and content density vary. We need a post-generation verification step.
+
+### Implementation Strategy
+
+Phase 1: Pre-Generation Content Selection
+
+- Experiences: Select 1-3 most relevant work experiences based on job analysis
+- Bullets per Experience: 1-3 bullets with relevance score > 50%
+- Projects: "Second class citizens" — include only if space permits (relevance > 70%)
+- If no project bullets meet 70% threshold, select the single highest-scoring one
+
+Phase 2: PDF Generation with Measurement
+
+1. Generate HTML → PDF via Gotenberg
+2. Count actual pages using PDF parsing (Cross-Reference table or stream analysis)
+3. If `ActualPages > TargetPages`, trigger optimization
+
+Phase 3: Optimization Strategies
+
+- **Strategy A (CSS)**: Reduce font-size (11pt → 10pt → 9pt), margins, padding
+- **Strategy B (AI Condensation)**: Call AI to condense summary by 20%, remove 2 weakest bullets
+- Loop until page constraint is met or maximum iterations reached
+
+### Database Changes
+
+```sql
+ALTER TABLE resumes ADD COLUMN target_pages INTEGER DEFAULT 1;
+```
+
+### Consequences
+
+- **Positive:** Users get precise control over resume length
+- **Positive:** Consistent PDF output that respects page limits
+- **Positive:** AI-powered content optimization maintains quality
+- **Negative:** Increased generation time due to potential iterations
+- **Negative:** Additional complexity in the generation pipeline
+- **Risks:** AI condensation may occasionally reduce content quality
+
+### Implementation Notes
+
+- Maximum 3 optimization iterations to prevent infinite loops
+- Font size floor: 9pt (below this, readability suffers)
+- Page count detection uses PDF Cross-Reference parsing (lightweight, no external deps)
+- AI condensation prompt preserves keywords while reducing verbosity
+
+---
+
 ## Template for New ADRs
 
 ```markdown
@@ -857,4 +917,4 @@ CREATE TABLE project_bullets (
 
 ---
 
-Last Updated: 2026-01-10
+Last Updated: 2026-01-27
