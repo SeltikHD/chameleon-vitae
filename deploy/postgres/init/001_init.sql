@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS resumes (
     company_name VARCHAR(255),
     job_url VARCHAR(512),
     target_language VARCHAR(10) DEFAULT 'en',
+    target_pages INTEGER DEFAULT 1 CHECK (target_pages >= 1 AND target_pages <= 10),
     selected_bullets UUID[] DEFAULT '{}',
     generated_content JSONB,
     pdf_url VARCHAR(512),
