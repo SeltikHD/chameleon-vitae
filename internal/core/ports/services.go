@@ -16,17 +16,29 @@ type AIProvider interface {
 	// AnalyzeJob analyzes a job description and extracts key requirements.
 	AnalyzeJob(ctx context.Context, req AnalyzeJobRequest) (*JobAnalysis, error)
 
-	// SelectBullets selects the most relevant bullets for a job description.
-	SelectBullets(ctx context.Context, req SelectBulletsRequest) (*BulletSelection, error)
+	// SelectExperienceBullets selects bullets from Work/Freelance experiences only.
+	// Rules: Max 3 experiences, Match Rate > 50%, each experience must have 1-3 bullets.
+	SelectExperienceBullets(ctx context.Context, req SelectExperienceBulletsRequest) (*ExperienceBulletSelection, error)
+
+	// SelectProjectBullets selects bullets from Projects with strict thresholds.
+	// Rules: Match Rate > 70%, projects are optional "fillers".
+	SelectProjectBullets(ctx context.Context, req SelectProjectBulletsRequest) (*ProjectBulletSelection, error)
 
 	// TailorBullet rewrites a bullet to better match job requirements.
 	TailorBullet(ctx context.Context, req TailorBulletRequest) (*TailoredBulletResult, error)
+
+	// TailorProjectBullet rewrites a project bullet to better match job requirements.
+	TailorProjectBullet(ctx context.Context, req TailorProjectBulletRequest) (*TailoredBulletResult, error)
 
 	// GenerateSummary generates a professional summary tailored to the job.
 	GenerateSummary(ctx context.Context, req GenerateSummaryRequest) (*SummaryResult, error)
 
 	// ScoreMatch calculates a match score between resume and job.
 	ScoreMatch(ctx context.Context, req ScoreMatchRequest) (*domain.MatchScore, error)
+
+	// CondenseContent removes bullets to fit within target page count.
+	// CRITICAL: This does NOT rewrite content - only selects which bullets to KEEP.
+	CondenseContent(ctx context.Context, req CondenseContentRequest) (*CondenseContentResult, error)
 
 	// Close releases any resources held by the AI provider.
 	Close() error
@@ -68,28 +80,132 @@ type JobAnalysis struct {
 	Summary string
 }
 
-// SelectBulletsRequest contains parameters for bullet selection.
-type SelectBulletsRequest struct {
+// SelectExperienceBulletsRequest contains parameters for work experience bullet selection.
+type SelectExperienceBulletsRequest struct {
 	// JobAnalysis is the analyzed job description.
 	JobAnalysis *JobAnalysis
 
-	// AvailableBullets are all bullets to select from.
+	// AvailableBullets are all work/freelance experience bullets.
 	AvailableBullets []domain.Bullet
 
-	// MaxBullets is the maximum number of bullets to select.
-	MaxBullets int
+	// ExperienceMetadata contains info about each experience (keyed by experience ID).
+	ExperienceMetadata map[string]ExperienceMeta
+
+	// MinExperiences is the minimum number of work experiences to include.
+	MinExperiences int
+
+	// MaxExperiences is the maximum number of work experiences to include.
+	MaxExperiences int
 
 	// TargetLanguage is the language for selection.
 	TargetLanguage string
+
+	// TargetPages is the desired page count for the resume.
+	TargetPages int
 }
 
-// BulletSelection contains the result of bullet selection.
-type BulletSelection struct {
-	// SelectedBulletIDs are the IDs of selected bullets in order of relevance.
+// ExperienceMeta contains metadata about an experience for selection purposes.
+type ExperienceMeta struct {
+	// Title is the job title.
+	Title string
+
+	// Organization is the company name.
+	Organization string
+
+	// StartDate is when the experience started.
+	StartDate string
+
+	// IsCurrent indicates if this is the current job.
+	IsCurrent bool
+}
+
+// ExperienceBulletSelection contains the result of experience bullet selection.
+type ExperienceBulletSelection struct {
+	// SelectedExperienceIDs are the IDs of selected experiences in order of relevance.
+	SelectedExperienceIDs []string
+
+	// SelectedBulletIDs are the IDs of selected bullets, grouped by experience.
 	SelectedBulletIDs []string
 
-	// Reasoning explains why these bullets were selected.
+	// Reasoning explains why these were selected.
 	Reasoning string
+}
+
+// SelectProjectBulletsRequest contains parameters for project bullet selection.
+type SelectProjectBulletsRequest struct {
+	// JobAnalysis is the analyzed job description.
+	JobAnalysis *JobAnalysis
+
+	// AvailableProjects are all projects with their bullets.
+	AvailableProjects []domain.Project
+
+	// TargetNumber is the number of projects to include.
+	TargetNumber int
+
+	// TargetLanguage is the language for selection.
+	TargetLanguage string
+
+	// TargetPages is the desired page count for the resume.
+	TargetPages int
+
+	// SpaceAvailable indicates if there's estimated space for projects.
+	// If false, the AI should be very selective or return nothing.
+	SpaceAvailable bool
+}
+
+// ProjectBulletSelection contains the result of project bullet selection.
+type ProjectBulletSelection struct {
+	// SelectedProjectIDs are the IDs of selected projects.
+	SelectedProjectIDs []string
+
+	// SelectedBulletIDs are the IDs of selected project bullets (keyed by project ID).
+	SelectedBulletsByProject map[string][]string
+
+	// Reasoning explains why these were selected.
+	Reasoning string
+}
+
+// TailorProjectBulletRequest contains parameters for project bullet tailoring.
+type TailorProjectBulletRequest struct {
+	// Bullet is the original project bullet to tailor.
+	Bullet domain.ProjectBullet
+
+	// Project is the parent project for context.
+	Project *domain.Project
+
+	// JobAnalysis is the analyzed job description.
+	JobAnalysis *JobAnalysis
+
+	// TargetLanguage is the output language.
+	TargetLanguage string
+}
+
+// Legacy types kept for backward compatibility during migration.
+
+// SelectBulletsRequest is DEPRECATED. Use SelectExperienceBulletsRequest instead.
+type SelectBulletsRequest struct {
+	JobAnalysis      *JobAnalysis
+	AvailableBullets []domain.Bullet
+	BulletMetadata   map[string]BulletMeta
+	MaxBullets       int
+	MaxExperiences   int
+	TargetLanguage   string
+	TargetPages      int
+}
+
+// BulletMeta is DEPRECATED. Use ExperienceMeta instead.
+type BulletMeta struct {
+	ExperienceType  string
+	ExperienceID    string
+	ExperienceTitle string
+	Organization    string
+}
+
+// BulletSelection is DEPRECATED. Use ExperienceBulletSelection instead.
+type BulletSelection struct {
+	SelectedBulletIDs     []string
+	SelectedExperienceIDs []string
+	Reasoning             string
 }
 
 // TailorBulletRequest contains parameters for bullet tailoring.
@@ -150,6 +266,56 @@ type ScoreMatchRequest struct {
 
 	// UserSkills are the user's skills.
 	UserSkills []domain.Skill
+}
+
+// CondenseContentRequest contains parameters for content condensation.
+// CRITICAL: This is a SELECTION-ONLY operation. The AI must NOT rewrite any text.
+type CondenseContentRequest struct {
+	// Content is the resume content to condense.
+	Content *domain.ResumeContent
+
+	// TargetPages is the target number of pages.
+	TargetPages int
+
+	// CurrentPages is the current number of pages.
+	CurrentPages int
+
+	// TargetLanguage is the output language.
+	TargetLanguage string
+
+	// ReductionPercentage is the approximate percentage to reduce content by.
+	ReductionPercentage int
+
+	// Phase indicates the current condensation phase:
+	// 1 = Remove project bullets first
+	// 2 = Remove entire projects section
+	// 3 = Trim experience bullets (last resort)
+	Phase int
+}
+
+// CondenseContentResult contains the result of content condensation.
+// CRITICAL: This returns which bullets to KEEP or DROP, not rewritten content.
+type CondenseContentResult struct {
+	// KeepBulletIDs are the IDs of experience bullets to KEEP.
+	KeepBulletIDs []string
+
+	// KeepProjectBulletIDs are the IDs of project bullets to KEEP.
+	KeepProjectBulletIDs []string
+
+	// RemoveProjects indicates whether to remove the entire projects section.
+	RemoveProjects bool
+
+	// DEPRECATED: CondensedContent is no longer used (no rewriting).
+	CondensedContent *domain.ResumeContent
+
+	// DEPRECATED: RemovedBullets - use KeepBulletIDs instead.
+	RemovedBullets []string
+
+	// DEPRECATED: ShortenedBullets - AI should not shorten bullets.
+	ShortenedBullets []string
+
+	// DEPRECATED: ShortenedSummary - summary changes handled separately.
+	ShortenedSummary bool
 }
 
 // PDFEngine defines the interface for PDF generation.
