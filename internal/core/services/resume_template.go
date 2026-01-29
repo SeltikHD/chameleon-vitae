@@ -190,7 +190,7 @@ func (t *JakeResumeTemplate) renderHead(data ResumeTemplateData) string {
         /* Section styling */
         .resume-section {
             margin-bottom: 8pt;
-            break-inside: avoid;
+            /* NOTE: Do NOT use break-inside: avoid here - it pushes entire sections to next page */
         }
 
         .section-title {
@@ -243,6 +243,8 @@ func (t *JakeResumeTemplate) renderHead(data ResumeTemplateData) string {
             display: flex;
             justify-content: space-between;
             align-items: baseline;
+			flex-wrap: nowrap;
+			white-space: nowrap;
         }
 
         .entry-title {
@@ -286,15 +288,23 @@ func (t *JakeResumeTemplate) renderHead(data ResumeTemplateData) string {
             display: flex;
             align-items: baseline;
             gap: 8pt;
+            white-space: nowrap;
+            overflow: hidden;
+			margin-right: 8pt;
         }
 
         .project-name {
             font-weight: bold;
+            flex-shrink: 0;
         }
 
         .project-tech {
             font-style: italic;
             font-size: 10pt;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            flex: 1;
+            min-width: 0;
         }
 
         .project-link {
@@ -825,36 +835,6 @@ func formatExperienceDateRangeLocalized(startDate string, endDate *string, isCur
 	end := i18n.T(KeyPresent)
 	if !isCurrent && endDate != nil && *endDate != "" {
 		end = i18n.FormatDateString(*endDate)
-	}
-
-	return start + " – " + end
-}
-
-func formatProjectDateRangeLocalized(startDate, endDate *domain.Date, i18n *I18n) string {
-	if startDate == nil && endDate == nil {
-		return ""
-	}
-
-	format := func(d *domain.Date) string {
-		if d == nil || d.IsZero() {
-			return ""
-		}
-		return i18n.FormatDate(d.Time)
-	}
-
-	start := format(startDate)
-	end := format(endDate)
-
-	if start == "" && end == "" {
-		return ""
-	}
-
-	if end == "" {
-		return start
-	}
-
-	if start == "" {
-		return end
 	}
 
 	return start + " – " + end
