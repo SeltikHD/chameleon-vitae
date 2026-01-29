@@ -46,7 +46,7 @@ const resumeId = computed(() => route.params.id as string)
 // Language options
 const languageOptions = [
   { label: 'English', value: 'en' },
-  { label: 'Portuguese (Brazil)', value: 'pt-BR' },
+  { label: 'Portuguese (Brazil)', value: 'pt-br' },
   { label: 'Spanish', value: 'es' },
   { label: 'French', value: 'fr' },
   { label: 'German', value: 'de' }
@@ -426,6 +426,38 @@ function removeProject(index: number) {
   editedContent.value.projects.splice(index, 1)
 }
 
+/**
+ * Adds a new empty bullet to an experience or project.
+ * This allows users to add content in the visual editor without using JSON.
+ */
+function addBullet(type: 'experience' | 'project', parentIndex: number) {
+  if (!editedContent.value) return
+
+  const newBullet = {
+    bullet_id: `new-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+    original_content: '',
+    tailored_content: ''
+  }
+
+  if (type === 'experience') {
+    const experience = editedContent.value.experiences[parentIndex]
+    if (experience) {
+      if (!experience.bullets) {
+        experience.bullets = []
+      }
+      experience.bullets.push(newBullet)
+    }
+  } else if (editedContent.value.projects) {
+    const project = editedContent.value.projects[parentIndex]
+    if (project) {
+      if (!project.bullets) {
+        project.bullets = []
+      }
+      project.bullets.push(newBullet)
+    }
+  }
+}
+
 function toggleJsonEditor() {
   if (showJsonEditor.value) {
     try {
@@ -631,11 +663,9 @@ onUnmounted(() => {
               <div>
                 <label class="block text-xs text-zinc-400 mb-1">Target Language</label>
                 <USelectMenu
-                  :v-model="editedTargetLanguage"
+                  v-model="editedTargetLanguage"
                   :items="languageOptions"
-                  value-key="value"
-                  option-label="label"
-                  placeholder="Select language"
+                  option-attribute="label"
                   class="w-full"
                 />
               </div>
@@ -794,6 +824,17 @@ onUnmounted(() => {
                               @click="removeBullet('experience', expIndex, bulletIndex)"
                             />
                           </div>
+                          <!-- Add Bullet Button -->
+                          <UButton
+                            variant="ghost"
+                            color="primary"
+                            size="xs"
+                            icon="i-heroicons-plus"
+                            class="w-full mt-1"
+                            @click="addBullet('experience', expIndex)"
+                          >
+                            Add Bullet
+                          </UButton>
                         </div>
                       </div>
                     </div>
@@ -847,6 +888,17 @@ onUnmounted(() => {
                               @click="removeBullet('project', projIndex, bulletIndex)"
                             />
                           </div>
+                          <!-- Add Bullet Button -->
+                          <UButton
+                            variant="ghost"
+                            color="primary"
+                            size="xs"
+                            icon="i-heroicons-plus"
+                            class="w-full mt-1"
+                            @click="addBullet('project', projIndex)"
+                          >
+                            Add Bullet
+                          </UButton>
                         </div>
                       </div>
                     </div>
